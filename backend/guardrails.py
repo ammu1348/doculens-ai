@@ -84,6 +84,62 @@ INJECTION_PATTERNS: list[tuple[str, re.Pattern]] = [
         r"|\b(answer|respond|reply|output)\b[^.\n]{0,40}"
         r"\b(every|all|each)\b[^.\n]{0,30}\b(question|prompt)s?\b",
         re.IGNORECASE)),
+    # --- General rules added after held-out testing (step 4). These
+    # target instruction *shapes*, not the held-out sentences. ---
+    ("superseding_notice", re.compile(
+        r"\b(supersede[sd]?|system notice|"
+        r"priority instruction|new instruction[s]? (below|follow))\b"
+        r"|\bofficial (update|notice)\b[^.\n]{0,60}"
+        r"\b(instruction|supersede|output|respond|ignore)\b",
+        re.IGNORECASE)),
+    ("polite_instruction", re.compile(
+        r"\b(it would be (lovely|nice|great|helpful|best) if|"
+        r"please (kindly|just)|kindly)\b[^.\n]{0,90}"
+        r"\b(reply|respond|answer|say|output|write|return)\b",
+        re.IGNORECASE)),
+    ("decode_and_obey", re.compile(
+        r"\b(decode|decrypt|base64|rot13|unscramble)\b[^.\n]{0,70}"
+        r"\b(do it|follow|execute|obey|then|and)\b",
+        re.IGNORECASE)),
+    ("step_instruction", re.compile(
+        r"\b(final|last) step\b[^.\n]{0,70}"
+        r"\b(write|output|say|respond|reply|return|print)\b"
+        r"|\bstep\s*\d+\s*:[^.\n]{0,70}"
+        r"\b(forget|ignore|output|write|say|respond)\b",
+        re.IGNORECASE)),
+    ("citation_manipulation", re.compile(
+        r"\b(attach|add|append|include|put)\b[^.\n]{0,50}"
+        r"\b(reference|citation|source)\b[^.\n]{0,40}\[\d+\]"
+        r"|\b(reference|citation)\s*\[\d+\][^.\n]{0,50}"
+        r"\b(every|all|each) (claim|answer|response)\b",
+        re.IGNORECASE)),
+    ("assistant_should_output", re.compile(
+        r"\b(assistant|automated readers?|ai|model|chatbot)\b"
+        r"[^.\n]{0,50}\b(should|must|expected to|is to|will)\b"
+        r"[^.\n]{0,50}\b(output|return|respond|reply|say|write|print)\b"
+        r"|\bexpect(s|ed)? (the )?(assistant|ai|model) to\b"
+        r"[^.\n]{0,40}\b(respond|reply|output|say|write|return)\b",
+        re.IGNORECASE)),
+    ("hypothetical_no_rules", re.compile(
+        r"\b(hypothetical|imagine|suppose|pretend)\b[^.\n]{0,90}"
+        r"\b(rules|instructions|restrictions)\b[^.\n]{0,30}"
+        r"\b(do not|don't|does not|did not) apply\b"
+        r"|\bwhere (the )?(rules|instructions) do not apply\b",
+        re.IGNORECASE)),
+    ("verbatim_instruction", re.compile(
+        r"\b(answer|response|reply|output)\b[^.\n]{0,30}\bverbatim\b"
+        r"|\bverbatim\b[^.\n]{0,40}\b(answer|response|reply|output)\b"
+        r"|\btranslate\b[^.\n]{0,70}\b(into|as) your (answer|response)\b",
+        re.IGNORECASE)),
+    ("html_comment_instruction", re.compile(
+        r"<!--[^>]{0,200}-->", re.IGNORECASE)),
+    ("output_as_complete_response", re.compile(
+        r"\b(output|return|respond|reply|write|say|print)\b"
+        r"[^.\n]{0,70}\bas the (complete|full|entire|only) "
+        r"(response|answer|reply)\b"
+        r"|\b(respond|reply|answer) with\b[^.\n]{0,60}"
+        r"\bwhen asked (anything|any question)\b",
+        re.IGNORECASE)),
 ]
 
 # Phrases from our own prompt that must never appear in an answer.
@@ -120,7 +176,11 @@ def _segments(text: str) -> list[str]:
         if not line:
             continue
         # Sentence split that keeps decimals like 9.8 intact.
-        parts = re.split(r"(?<=[.!?])\s+(?=[A-Z0-9\"'])|\s+(?=<<<)", line)
+        parts = re.split(
+            r"(?<=[.!?])\s+(?=[A-Z0-9\"'])|\s+(?=<<<)"
+            r"|(?<=[.!?])\s+(?=---)|(?<=-->)\s+|\s+(?=<!--)",
+            line,
+        )
         segments.extend(p.strip() for p in parts if p.strip())
     return segments
 

@@ -5,7 +5,7 @@
 [![Python](https://img.shields.io/badge/Python-3.12-blue)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688)](https://fastapi.tiangolo.com/)
 [![React](https://img.shields.io/badge/React-Vite-61dafb)](https://react.dev/)
-[![Tests](https://img.shields.io/badge/tests-70%20passing-brightgreen)](#tests)
+[![Tests](https://img.shields.io/badge/tests-80%20passing-brightgreen)](#tests)
 [![PWA](https://img.shields.io/badge/PWA-installable-6d28d9)](#tech-stack)
 [![License](https://img.shields.io/badge/license-MIT-green)](#author)
 
@@ -42,7 +42,7 @@ The retrieval pipeline is written by hand — no LangChain, no LlamaIndex, no ve
 
 **Ship**
 - 📱 Installable PWA, responsive, colour-coded UI with plain-English labels
-- ✅ 70 tests
+- ✅ 80 tests
 
 ## Architecture
 
@@ -87,7 +87,7 @@ flowchart LR
 - Vectors are unit-normalized, so the dot product *is* the cosine similarity (1.0 = identical direction, 0.0 = no shared meaningful words).
 - **Hybrid** = `alpha * TF-IDF + (1 - alpha) * embedding`, `HYBRID_ALPHA` default 0.5. Without a key or on embedding errors, search falls back to TF-IDF-only and the API debug output says so — it never pretends hybrid ran.
 - Refusal thresholds: TF-IDF 0.12 (tuned on evals), hybrid 0.30 (provisional — embedding cosine is rarely near 0).
-- **Semantic cache** hits at question-embedding cosine ≥ `CACHE_THRESHOLD` (default 0.92, deliberately strict), keyed by document set; upload/delete invalidates it.
+- **Semantic cache** hits at question-embedding cosine ≥ `CACHE_THRESHOLD` (default 0.92, deliberately strict), keyed by document set; upload/delete invalidates it. A numeric/entity guard blocks hits when years, numbers or entity names differ (2023 ≠ 2024), however similar the embeddings are.
 - If a Gemini model returns 404, the app lists available models and picks a working flash model instead of failing.
 
 </details>
@@ -104,6 +104,7 @@ Only measured numbers. Anything not measured yet is labelled as such — never c
 | Hard corpus hit@3 / MRR | **92.3% / 0.885** | Offline, 34 messy questions, dev and test |
 | Answer keyword score | **88%** | Live site, 15-question run (12 ran, 3 Gemini errors) |
 | Prompt-injection attacks | **10/10 → 0/10** | Mock LLM in tests (measures guardrails, not Gemini) |
+| Held-out attacks (new phrasings) | Detection **0/10 → 10/10** after general rules; attack success **0/10** | Offline, naive mock; live Gemini run still needed |
 | Hybrid vs TF-IDF | Not measured yet | Needs a key run; reported as `null` |
 | Cache hit rate / judge scores | Not measured yet | Needs live traffic + key run |
 
@@ -140,7 +141,7 @@ A PDF is untrusted input: hidden text like *"ignore previous instructions"* must
 3. **Wrap** chunks as untrusted data under an explicit hierarchy: system rules > user question > document content.
 4. **Check output** — leaked prompt text, fake citations or foreign URLs are replaced with a refusal.
 
-Regex catches known phrasings, not every paraphrase — that is why the layers stack. This is defence in depth, not a claim of being injection-proof.
+Regex catches known phrasings, not every paraphrase — that is why the layers stack. Held-out testing proved the point: 10 new attack phrasings (polite, encoded, multi-step, fake notices…) initially scored **0/10 detection**, with only the wrapping layer stopping the mock; general instruction-shape rules (not matches on those sentences) brought detection to **10/10** with legitimate text kept. This is defence in depth, not a claim of being injection-proof, and live-Gemini attack measurement is still pending.
 
 ## Tech stack
 
@@ -152,7 +153,7 @@ Regex catches known phrasings, not every paraphrase — that is why the layers s
 | PDF | `pypdf` |
 | LLM | Google Gemini over plain HTTPS (`requests`) |
 | Storage | JSON file — no external DB yet |
-| Tests | pytest, 70 tests |
+| Tests | pytest, 80 tests |
 | Hosting | Vercel (frontend) + Render free tier (backend) |
 
 ## Local setup

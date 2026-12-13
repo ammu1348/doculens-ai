@@ -17,6 +17,11 @@ Safety rules
 ------------
 - The document set is part of the key: an answer about document A is
   never served for document B, or for a different "all documents" set.
+- Numeric/entity guard: embeddings think "revenue in 2023" and
+  "revenue in 2024" are near-identical, but the answers differ. If the
+  numbers (years, amounts, counts) or capitalised entity names in two
+  questions differ, the cache must NOT hit, however similar the
+  vectors are. A slow correct answer beats a fast wrong one.
 - Uploading or deleting any document invalidates the whole cache,
   because the corpus the answers came from has changed.
 - Without embeddings (no key / API error) the cache still works by
@@ -53,6 +58,52 @@ def normalize_question(question: str) -> str:
     return re.sub(r"\s+", " ", lowered).strip()
 
 
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+# Capitalised words that are not at the start of the question are
+# likely entity names (people, companies, places).
+_ENTITY = re.compile(r"(?<!^)(?<![.!?]\s)\b([A-Z][a-z]+(?:\s[A-Z][a-z]+)*)\b")
+
+
+def extract_numbers(question: str) -> tuple:
+    """Numbers in a question, normalised (4,812 -> 4812, 5.0 -> 5)."""
+    numbers = []
+    for raw in _NUMBER.findall(question or ""):
+        cleaned = raw.replace(",", "").rstrip(".")
+        try:
+            value = float(cleaned)
+        except ValueError:
+            continue
+        numbers.append(int(value) if value == int(value) else value)
+    return tuple(sorted(numbers))
+
+
+def extract_entities(question: str) -> tuple:
+    """Capitalised entity names, excluding the opening word."""
+    text = (question or "").strip()
+    # Drop the first word so sentence-start capitalisation is ignored.
+    rest = text.split(None, 1)[1] if len(text.split(None, 1)) > 1 else ""
+    entities = []
+    for match in _ENTITY.finditer(rest):
+        entities.extend(match.group(1).lower().split())
+    return tuple(sorted(set(entities)))
+
+
+def questions_compatible(question_a: str, question_b: str) -> bool:
+    """False when numbers or entity names differ between questions.
+
+    "What was revenue in 2023?" vs "...in 2024?" and "Who is Meera
+    Shah?" vs "Who is Meera Shaikh?" must never share a cached answer,
+    even if their embeddings are almost identical.
+    """
+    if extract_numbers(question_a) != extract_numbers(question_b):
+        return False
+    entities_a, entities_b = extract_entities(question_a), \
+        extract_entities(question_b)
+    if entities_a and entities_b and entities_a != entities_b:
+        return False
+    return True
+
+
 def document_key(document_ids) -> tuple:
     """Stable key for a document set (order does not matter)."""
     return tuple(sorted(document_ids or []))
@@ -85,6 +136,10 @@ class SemanticCache:
         with self._lock:
             for entry in self._entries:
                 if entry["document_key"] != doc_key:
+                    continue
+                if not questions_compatible(question, entry["question"]):
+                    # Different year/number/entity: never serve this
+                    # answer, however similar the embeddings are.
                     continue
                 if question_embedding and entry.get("embedding"):
                     similarity = embeddings.cosine(
