@@ -5,6 +5,8 @@
 ![React](https://img.shields.io/badge/React-Vite-61dafb)
 ![Tests](https://img.shields.io/badge/tests-61%20passing-brightgreen)
 ![PWA](https://img.shields.io/badge/PWA-installable-6d28d9)
+![Live](https://img.shields.io/badge/demo-live-success)
+![License](https://img.shields.io/badge/license-MIT-green)
 
 Upload a PDF, ask questions in simple language, and get answers **with sources and page numbers** — powered by a Retrieval-Augmented Generation (RAG) pipeline written **entirely from scratch**. No LangChain, no LlamaIndex, no vector database, not even sklearn: chunking, TF-IDF vectorization and cosine-similarity search are implemented by hand with `re`, `math` and `numpy`, so every step can be explained line by line.
 
@@ -17,6 +19,9 @@ It also ships with a real **eval suite**: 45 prepared questions (direct, paraphr
 
 > Note: the backend runs on Render's free tier, so the first request after a period of inactivity can take ~50 seconds while the service wakes up (cold start). After that, responses are fast.
 
+<!-- Screenshots: add docs/screenshots/ask.png and docs/screenshots/evals.png here.
+     Use a non-personal sample PDF only — never a resume or document with phone/email. -->
+
 ---
 
 ## ✨ Features
@@ -26,7 +31,7 @@ It also ships with a real **eval suite**: 45 prepared questions (direct, paraphr
 - 🔢 **Hand-written TF-IDF** — tokenization, term frequency and inverse document frequency implemented manually
 - 🎯 **Cosine similarity search** — the most relevant chunks are retrieved for every question
 - 🧠 **Hybrid retrieval (Phase 6)** — TF-IDF keyword score mixed with Gemini embedding meaning score (`hybrid = alpha*TF-IDF + (1-alpha)*embedding`, `HYBRID_ALPHA` default 0.5), so "car" can find "automobile"; falls back honestly to TF-IDF-only when embeddings are unavailable
-- 🤖 **Grounded answers** — Google Gemini answers *only* from the retrieved context, cites sources as `[1]`, `[2]`, and says *"Document me ye jankari nahi hai"* when the document does not contain the answer
+- 🤖 **Grounded answers** — Google Gemini answers *only* from the retrieved context, cites sources as `[1]`, `[2]`, and says *"This information is not in the document."* when the document does not contain the answer
 - 📌 **Source cards** — every answer shows the exact chunk, file name, page number and match score
 - 🛡️ **RAG security guardrails (Phase 7)** — documents are treated as untrusted data: instruction-like text hidden in PDFs is detected and stripped, chunks are wrapped in untrusted-data delimiters under an explicit instruction hierarchy, and answers are checked for leaked prompt text, fake citations and exfiltration URLs before being shown
 - 📝 **Eval suite** — 45-question benchmark (direct, paraphrased, multi-hop, unanswerable) with per-question pass/fail, hit rate@3, MRR, correct-refusal rate and answer keyword score, runnable from the UI or CLI
@@ -39,25 +44,26 @@ It also ships with a real **eval suite**: 45 prepared questions (direct, paraphr
 
 ```mermaid
 flowchart LR
-    subgraph Frontend["Frontend — React + Vite (Vercel)"]
-        UI["Upload PDF<br/>Chat UI<br/>Source cards<br/>Evals tab"]
+    subgraph Frontend["Frontend — React + Vite PWA (Vercel)"]
+        UI["Upload PDF<br/>Chat + source cards<br/>Evals tab + judge"]
     end
-
     subgraph Backend["Backend — FastAPI (Render)"]
-        API["REST API<br/>/upload /ask /documents<br/>/evals/run /evals/results"]
-        RAG["RAG from scratch<br/>chunking → TF-IDF →<br/>cosine search"]
-        STORE[("JSON store<br/>documents + chunks<br/>+ vectors")]
-        EVALS["Eval suite<br/>45 questions<br/>hit rate + MRR + refusal"]
+        API["REST API<br/>/upload /ask /documents<br/>/evals/run /evals/judge<br/>/cache/stats /health"]
+        CACHE["Semantic cache<br/>paraphrase hit =<br/>no LLM call"]
+        RAG["Hybrid retrieval<br/>hand-written TF-IDF<br/>+ Gemini embeddings"]
+        GUARD["Guardrails<br/>sanitize + wrap<br/>+ output check"]
+        STORE[("JSON store<br/>chunks + vectors")]
+        EVALS["Evals: 45 questions<br/>hit@3 · MRR · refusal<br/>LLM judge"]
     end
-
-    GEMINI["Google Gemini API<br/>(answer generation)"]
-
+    GEMINI["Google Gemini API<br/>answers · embeddings · judge"]
     UI -->|"HTTPS / JSON"| API
+    API --> CACHE
     API --> RAG
     RAG --> STORE
+    RAG --> GUARD
     API --> EVALS
-    API -->|"question + retrieved chunks"| GEMINI
-    GEMINI -->|"grounded answer with citations"| API
+    GUARD -->|"untrusted-data context"| GEMINI
+    GEMINI -->|"grounded answer [1] [2]"| API
 ```
 
 ## 🔍 RAG From Scratch — How It Works
@@ -98,6 +104,20 @@ python -m evals.run_evals
 
 Measured offline during development (no API key): **hit rate@3 35/35 (100%)**, **MRR 1.000**, **correct refusal 7/10 (70%)** by the score threshold alone — the 3 remaining near-miss questions need the LLM's grounded refusal, which only runs with a key. That is a small, curated sample written for this project — it shows the pipeline works end to end, not that retrieval is perfect on arbitrary documents. Run the evals yourself to see your score.
 
+
+### 📊 Measured results (only real numbers)
+
+| Metric | Result | How measured |
+|---|---|---|
+| Hit rate@3 | **100%** (35/35) | Offline, 45-question set, no API key |
+| MRR | **1.000** | Offline, same set |
+| Correct refusal | **70%** (7/10) | Offline, score threshold only; near-misses need LLM refusal |
+| Answer keyword score | **88%** | Live site, earlier 15-question run (12/15 answers ran, 3 Gemini errors reported honestly) |
+| Prompt-injection attack success | **10/10 → 0/10** | Mock LLM in tests (measures guardrails, not Gemini) |
+| Hybrid vs TF-IDF | Not measured yet | Needs a key run; reported as `null`, never copied |
+| Cache hit rate / judge scores | Not measured yet | Needs live traffic + key run |
+
+Small curated sample — shows the pipeline works end to end, not perfection on arbitrary documents.
 
 ## 🛡️ RAG Security — Prompt-Injection Guardrails (Phase 7)
 
@@ -147,7 +167,12 @@ Create `backend/.env` (copy `backend/.env.example`) and add your key:
 
 ```
 GEMINI_API_KEY=
+HYBRID_ALPHA=0.5          # optional
+EMBEDDING_MODEL=text-embedding-004  # optional
+CACHE_THRESHOLD=0.92      # optional
 ```
+
+Names only — never commit real values.
 
 Run it:
 
@@ -201,6 +226,10 @@ python -m pytest tests -q
 - **Answer quality depends on Gemini's free tier** — rate limits apply, and without an API key only retrieval (sources) works.
 
 ## 🗺️ Roadmap
+
+**Done:** RAG from scratch · 45-question evals · hybrid retrieval · guardrails · semantic cache · LLM judge · live deployment.
+
+**Next:**
 
 - [x] Hybrid TF-IDF + Gemini embedding ranking with honest TF-IDF fallback (Phase 6) — live eval comparison numbers pending a key run
 - [ ] Tune `HYBRID_ALPHA` and the hybrid refusal threshold from live eval numbers
