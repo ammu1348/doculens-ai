@@ -22,6 +22,7 @@ from pypdf import PdfReader
 import store
 from evals.run_evals import load_results, run_evals
 from llm import LlmError, LlmNotConfigured, generate_answer
+from rag import RETRIEVAL_REFUSAL_THRESHOLD, is_low_confidence
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 
@@ -117,10 +118,30 @@ def ask(request: AskRequest) -> dict:
     # nothing. For those, read the document from the start instead.
     overview_words = ("summar", "key point", "main point", "overview",
                       "what is this document about", "about this document")
-    if any(w in question.lower() for w in overview_words) or not sources:
+    is_overview = any(w in question.lower() for w in overview_words)
+    if is_overview:
         opening = store.first_chunks(document_id=request.document_id, limit=6)
-        if opening and (not sources or any(w in question.lower() for w in overview_words)):
+        if opening:
             sources = opening
+
+    # Refusal gate (measured by the eval suite, Phase 5): a normal
+    # question whose best chunk scores below the threshold is treated
+    # as "not in the document" and refused BEFORE calling the LLM, so
+    # the model is never tempted to guess from irrelevant chunks.
+    # Overview questions are exempt: they read from the start by design.
+    top_score = sources[0].get("score") if sources else None
+    if not is_overview and is_low_confidence(top_score):
+        return {
+            "answer": "This information is not in the document.",
+            "sources": [],
+            "debug": {
+                "retrieval": "refused_low_score",
+                "top_score": top_score,
+                "refusal_threshold": RETRIEVAL_REFUSAL_THRESHOLD,
+                "hint": "upload a PDF first, or try different words "
+                "from the document",
+            },
+        }
 
     if not sources:
         return {

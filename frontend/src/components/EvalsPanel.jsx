@@ -1,5 +1,8 @@
 // EvalsPanel.jsx — grading the AI: score rings + per-question table.
-// Retrieval hit rate = did we find the right chunk?
+// Hit rate@3 = did we find the right chunk in the top 3?
+// MRR = was the right chunk ranked first?
+// Correct refusal = for questions whose answer is NOT in the document,
+//   did the system refuse instead of guessing?
 // Answer score = did the answer contain the expected keywords?
 
 import { useEffect, useRef, useState } from "react";
@@ -60,21 +63,17 @@ function ScoreRing({ percent, label, sublabel, gradId, delay = 0 }) {
 }
 
 export default function EvalsPanel({ report, running, onRun }) {
-  const answersErrored =
-    report?.summary?.answers_errored ??
-    report?.results?.filter((r) =>
-      String(r.answer_status || "").startsWith("error")
-    ).length ??
-    0;
   return (
     <div className="evals">
       <div className="evals-head">
         <div>
           <h2>Evals — grading the AI</h2>
           <p className="muted">
-            Fifteen prepared questions are asked against a sample document.
-            The score shows whether the lens is looking at the right pages —
-            quality is measured, not guessed.
+            Forty-five prepared questions — direct, paraphrased, multi-hop
+            and unanswerable — are asked against a sample document. The
+            scores show whether the lens finds the right pages, ranks them
+            first, and refuses when the answer is not there. Quality is
+            measured, not guessed.
           </p>
         </div>
         <button className="run-evals-btn" onClick={onRun} disabled={running}>
@@ -93,44 +92,78 @@ export default function EvalsPanel({ report, running, onRun }) {
           <div className="eval-rings">
             <ScoreRing
               percent={report.summary.retrieval_hit_rate_percent}
-              label="Retrieval hit rate"
+              label="Hit rate @3"
               gradId="ring-grad-retrieval"
               delay={0}
-              sublabel={`Right chunk found for ${report.summary.retrieval_hits} of ${report.summary.total_questions} questions`}
+              sublabel={`Right chunk in top 3 for ${report.summary.retrieval_hits} of ${report.summary.answerable_questions ?? report.summary.total_questions} answerable questions`}
+            />
+            <ScoreRing
+              percent={
+                report.summary.mrr === null || report.summary.mrr === undefined
+                  ? null
+                  : Math.round(report.summary.mrr * 100)
+              }
+              label="MRR"
+              gradId="ring-grad-mrr"
+              delay={100}
+              sublabel={
+                report.summary.mrr === null || report.summary.mrr === undefined
+                  ? "Not measured in this run"
+                  : `Mean reciprocal rank ${report.summary.mrr.toFixed(3)} — 1.000 means the right chunk was always first`
+              }
+            />
+            <ScoreRing
+              percent={report.summary.correct_refusal_rate_percent}
+              label="Correct refusal"
+              gradId="ring-grad-refusal"
+              delay={200}
+              sublabel={
+                report.summary.correct_refusal_rate_percent === null ||
+                report.summary.correct_refusal_rate_percent === undefined
+                  ? "No unanswerable questions in this run"
+                  : `Refused instead of guessing on ${report.summary.correct_refusals} of ${report.summary.unanswerable_questions} unanswerable questions`
+              }
             />
             <ScoreRing
               percent={report.summary.answer_score_percent}
               label="Answer score"
               gradId="ring-grad-answer"
-              delay={120}
+              delay={300}
               sublabel={
                 report.summary.answer_score_percent === null
-                  ? answersErrored > 0
-                    ? "Answers could not run — Gemini error; retrieval only"
+                  ? report.summary.answers_errored
+                    ? `Gemini error on ${report.summary.answers_errored} answers — not counted as passes`
                     : "Not run — no API key configured"
-                  : answersErrored > 0
-                    ? `${report.summary.answers_run} of ${report.summary.total_questions} answers ran · ${answersErrored} Gemini errors`
-                    : "Expected keywords found in the answers"
+                  : `Expected keywords in ${report.summary.answers_run} answers${report.summary.answers_errored ? ` · ${report.summary.answers_errored} errored` : ""}`
               }
             />
-            <div className="ring-card info-card rise" style={{ "--d": "240ms" }}>
+            <div className="ring-card info-card rise" style={{ "--d": "400ms" }}>
               <div className="info-big">{report.summary.total_questions}</div>
               <div className="ring-label">Test questions</div>
               <div className="ring-sub">
-                {report.sample_chunks} chunks · top-{report.top_k} retrieval
+                {report.summary.answerable_questions ?? report.summary.total_questions} answerable
+                {report.summary.unanswerable_questions
+                  ? ` · ${report.summary.unanswerable_questions} unanswerable`
+                  : ""}{" "}
+                · {report.sample_chunks} chunks · top-{report.top_k} retrieval
+                {report.refusal_threshold !== undefined
+                  ? ` · refusal threshold ${report.refusal_threshold}`
+                  : ""}
               </div>
             </div>
           </div>
 
-          <div className="table-wrap rise" style={{ "--d": "320ms" }}>
+          <div className="table-wrap rise" style={{ "--d": "460ms" }}>
             <table className="eval-table">
               <thead>
                 <tr>
                   <th>Result</th>
+                  <th>Type</th>
                   <th>Question</th>
                   <th>Expected keywords</th>
                   <th>Pages found</th>
-                  <th>Answer score</th>
+                  <th>Top score</th>
+                  <th>Answer</th>
                 </tr>
               </thead>
               <tbody>
@@ -138,22 +171,43 @@ export default function EvalsPanel({ report, running, onRun }) {
                   <tr
                     key={i}
                     className="rise"
-                    style={{ "--d": `${360 + i * 40}ms` }}
+                    style={{ "--d": `${500 + i * 25}ms` }}
                   >
                     <td>
                       <span className={`pill ${r.passed ? "pass" : "fail"}`}>
                         {r.passed ? "✓ Pass" : "✕ Fail"}
                       </span>
                     </td>
+                    <td className="muted">
+                      {(r.category || "direct").replace("_", "-")}
+                    </td>
                     <td>{r.question}</td>
-                    <td className="muted">{r.expected_keywords.join(", ")}</td>
+                    <td className="muted">
+                      {r.expected_keywords.length
+                        ? r.expected_keywords.join(", ")
+                        : "— not in document"}
+                    </td>
                     <td>{r.retrieved_pages.join(", ") || "—"}</td>
                     <td>
-                      {r.answer_score === null
-                        ? String(r.answer_status || "").startsWith("error")
-                          ? "Gemini error"
-                          : "not run"
-                        : `${Math.round(r.answer_score * 100)}%`}
+                      {typeof r.top_score === "number"
+                        ? r.top_score.toFixed(3)
+                        : "—"}
+                      {r.rank ? <span className="muted"> · rank {r.rank}</span> : null}
+                    </td>
+                    <td>
+                      {r.answerable === false
+                        ? r.correct_refusal
+                          ? "refused ✓"
+                          : r.answer_status?.startsWith("error")
+                            ? "Gemini error"
+                            : "did not refuse"
+                        : r.answer_score !== null && r.answer_score !== undefined
+                          ? `${Math.round(r.answer_score * 100)}%`
+                          : r.answer_status?.startsWith("error")
+                            ? "Gemini error"
+                            : r.refused
+                              ? "wrongly refused"
+                              : "not run"}
                     </td>
                   </tr>
                 ))}

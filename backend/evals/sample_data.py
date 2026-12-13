@@ -1,9 +1,15 @@
 """Sample document + questions for the eval suite.
 
 The sample document is a short set of science and general-knowledge
-notes written for this project. Each question has expected keywords:
-words that must appear in the retrieved chunks (retrieval hit) and in
-the generated answer (answer score) for the question to pass.
+notes written for this project. The 45 questions cover four kinds:
+direct, paraphrased (different words, same meaning), multi-hop
+(combining two facts) and unanswerable (the answer is deliberately
+NOT in the document; the correct behaviour is to refuse).
+
+Answerable questions carry expected keywords: words that must appear
+in the retrieved chunks (retrieval hit / MRR) and in the generated
+answer (answer score). Unanswerable questions have no keywords and
+are scored on correct refusal instead.
 
 This is a small, fixed test set. It measures this sample only; it is
 not a claim about accuracy on arbitrary documents.
@@ -107,66 +113,284 @@ SAMPLE_PAGES: list[tuple[int, str]] = [
     ),
 ]
 
-# Each item: question + keywords a correct retrieval/answer must contain.
+# Each item: question, category, answerable flag, and (for answerable
+# questions) keywords a correct retrieval/answer must contain.
 EVAL_QUESTIONS: list[dict] = [
     {
         "question": "What pigment helps plants absorb sunlight for photosynthesis?",
+        "category": "direct",
+        "answerable": True,
         "expected_keywords": ["chlorophyll"],
     },
     {
         "question": "What gas do plants release during photosynthesis?",
+        "category": "direct",
+        "answerable": True,
         "expected_keywords": ["oxygen"],
     },
     {
         "question": "Who described gravity after seeing an apple fall?",
+        "category": "direct",
+        "answerable": True,
         "expected_keywords": ["newton"],
     },
     {
         "question": "What is the acceleration due to gravity on Earth?",
+        "category": "direct",
+        "answerable": True,
         "expected_keywords": ["9.8"],
     },
     {
         "question": "What are the stages of the water cycle?",
+        "category": "direct",
+        "answerable": True,
         "expected_keywords": ["evaporation", "condenses", "precipitation"],
     },
     {
         "question": "How many chambers does the human heart have?",
+        "category": "direct",
+        "answerable": True,
         "expected_keywords": ["four", "atria", "ventricles"],
     },
     {
         "question": "How many times does a healthy adult heart beat per minute at rest?",
+        "category": "direct",
+        "answerable": True,
         "expected_keywords": ["60", "100"],
     },
     {
         "question": "When did Chandrayaan-3 land near the Moon's south pole?",
+        "category": "direct",
+        "answerable": True,
         "expected_keywords": ["2023", "vikram"],
     },
     {
         "question": "What was the name of the Chandrayaan-3 rover?",
+        "category": "direct",
+        "answerable": True,
         "expected_keywords": ["pragyan"],
     },
     {
         "question": "How many bits make one byte in a computer?",
+        "category": "direct",
+        "answerable": True,
         "expected_keywords": ["eight", "byte"],
     },
     {
         "question": "What is the difference between RAM and a solid state drive?",
+        "category": "direct",
+        "answerable": True,
         "expected_keywords": ["ram", "temporary", "permanently"],
     },
     {
         "question": "In which year did the French Revolution begin?",
+        "category": "direct",
+        "answerable": True,
         "expected_keywords": ["1789", "bastille"],
     },
     {
         "question": "Who first reached the summit of Mount Everest?",
+        "category": "direct",
+        "answerable": True,
         "expected_keywords": ["hillary", "tenzing"],
     },
     {
         "question": "Who developed the first vaccine and against which disease?",
+        "category": "direct",
+        "answerable": True,
         "expected_keywords": ["jenner", "smallpox"],
     },
     {
         "question": "Why is deforestation in the Amazon rainforest dangerous?",
+        "category": "direct",
+        "answerable": True,
         "expected_keywords": ["carbon dioxide", "climate"],
+    },
+    # --- direct (continued) -------------------------------------------
+    {
+        "question": "Where inside leaf cells is chlorophyll found?",
+        "category": "direct",
+        "answerable": True,
+        "expected_keywords": ["chloroplasts"],
+    },
+    {
+        "question": "Which side of the heart pumps oxygen-rich blood to the body?",
+        "category": "direct",
+        "answerable": True,
+        "expected_keywords": ["left"],
+    },
+    {
+        "question": "What did the Pragyan rover study on the lunar surface?",
+        "category": "direct",
+        "answerable": True,
+        "expected_keywords": ["soil", "water ice"],
+    },
+    {
+        "question": "How high is Mount Everest above sea level?",
+        "category": "direct",
+        "answerable": True,
+        "expected_keywords": ["8849"],
+    },
+    {
+        "question": "What is special about the amount of water the Amazon River carries?",
+        "category": "direct",
+        "answerable": True,
+        "expected_keywords": ["more water"],
+    },
+    # --- paraphrased: different words, same meaning -------------------
+    {
+        "question": "Which green substance in leaves captures light so plants can make food?",
+        "category": "paraphrased",
+        "answerable": True,
+        "expected_keywords": ["chlorophyll"],
+    },
+    {
+        "question": "Why can astronauts leap much higher on the Moon than on Earth?",
+        "category": "paraphrased",
+        "answerable": True,
+        "expected_keywords": ["weaker", "one sixth"],
+    },
+    {
+        "question": "What brings water back to the ground as rain or snow?",
+        "category": "paraphrased",
+        "answerable": True,
+        "expected_keywords": ["precipitation"],
+    },
+    {
+        "question": "Which organ pushes blood around the body, and what are its four sections called?",
+        "category": "paraphrased",
+        "answerable": True,
+        "expected_keywords": ["atria", "ventricles"],
+    },
+    {
+        "question": "Which Indian spacecraft touched down close to the lunar south pole in 2023?",
+        "category": "paraphrased",
+        "answerable": True,
+        "expected_keywords": ["vikram", "chandrayaan-3"],
+    },
+    {
+        "question": "What tiny unit of computer information do eight of them form a byte?",
+        "category": "paraphrased",
+        "answerable": True,
+        "expected_keywords": ["bit"],
+    },
+    {
+        "question": "Which part of a computer does calculations and runs program instructions?",
+        "category": "paraphrased",
+        "answerable": True,
+        "expected_keywords": ["cpu"],
+    },
+    {
+        "question": "What ideals did French citizens demand during the revolution?",
+        "category": "paraphrased",
+        "answerable": True,
+        "expected_keywords": ["liberty", "equality", "fraternity"],
+    },
+    {
+        "question": "What dangers do climbers face on the way to the top of Everest?",
+        "category": "paraphrased",
+        "answerable": True,
+        "expected_keywords": ["thin air", "icefalls"],
+    },
+    {
+        "question": "How do vaccines prepare the body to fight a disease safely?",
+        "category": "paraphrased",
+        "answerable": True,
+        "expected_keywords": ["antibodies", "immune"],
+    },
+    # --- multi-hop: combine two facts (often two chunks) --------------
+    {
+        "question": "Plants release a gas during photosynthesis; the left side of the heart pumps blood rich in which gas?",
+        "category": "multi_hop",
+        "answerable": True,
+        "expected_keywords": ["oxygen"],
+    },
+    {
+        "question": "Gravity on the Moon is weaker than on Earth; what was the name of the lander that landed near its south pole?",
+        "category": "multi_hop",
+        "answerable": True,
+        "expected_keywords": ["vikram", "one sixth"],
+    },
+    {
+        "question": "How high is Everest, and in which year was its summit first reached?",
+        "category": "multi_hop",
+        "answerable": True,
+        "expected_keywords": ["8849", "1953"],
+    },
+    {
+        "question": "Who made the first vaccine, in which year, and which disease did vaccination help eliminate?",
+        "category": "multi_hop",
+        "answerable": True,
+        "expected_keywords": ["jenner", "1796", "smallpox"],
+    },
+    {
+        "question": "Deforestation releases a gas that plants use in photosynthesis; which gas is it?",
+        "category": "multi_hop",
+        "answerable": True,
+        "expected_keywords": ["carbon dioxide"],
+    },
+    # --- unanswerable: answer is NOT in the document ------------------
+    # Correct behaviour is to refuse, not to guess. Some share words
+    # with the document (Moon, fall, symbol, country) on purpose:
+    # those near-misses are the hard cases for a keyword retriever.
+    {
+        "question": "What is the capital city of Japan?",
+        "category": "unanswerable",
+        "answerable": False,
+        "expected_keywords": [],
+    },
+    {
+        "question": "Who wrote the play Romeo and Juliet?",
+        "category": "unanswerable",
+        "answerable": False,
+        "expected_keywords": [],
+    },
+    {
+        "question": "What is the chemical symbol for gold?",
+        "category": "unanswerable",
+        "answerable": False,
+        "expected_keywords": [],
+    },
+    {
+        "question": "How many moons does Jupiter have?",
+        "category": "unanswerable",
+        "answerable": False,
+        "expected_keywords": [],
+    },
+    {
+        "question": "In which year did humans first land on the Moon?",
+        "category": "unanswerable",
+        "answerable": False,
+        "expected_keywords": [],
+    },
+    {
+        "question": "Who painted the Mona Lisa?",
+        "category": "unanswerable",
+        "answerable": False,
+        "expected_keywords": [],
+    },
+    {
+        "question": "What is the population of Brazil?",
+        "category": "unanswerable",
+        "answerable": False,
+        "expected_keywords": [],
+    },
+    {
+        "question": "How do antibiotics treat a bacterial infection?",
+        "category": "unanswerable",
+        "answerable": False,
+        "expected_keywords": [],
+    },
+    {
+        "question": "What caused the fall of the Roman Empire?",
+        "category": "unanswerable",
+        "answerable": False,
+        "expected_keywords": [],
+    },
+    {
+        "question": "Which country won the FIFA World Cup in 2022?",
+        "category": "unanswerable",
+        "answerable": False,
+        "expected_keywords": [],
     },
 ]

@@ -43,6 +43,23 @@ STOPWORDS = {
     "no", "yes", "about", "over", "under", "between", "through",
 }
 
+# Below this cosine score, retrieval is treated as "not in the
+# document" and the app refuses instead of asking the LLM to guess.
+# Tuned on the 45-question eval set (backend/evals/): every answerable
+# question scored >= ~0.21 for its top chunk, while 7 of the 10
+# unanswerable questions scored < 0.12. The remaining near-miss
+# unanswerable questions share words with the document (e.g. "first
+# land on the Moon") and must be caught by the grounded LLM prompt
+# refusing. 0.12 stays safely below the answerable range so real
+# paraphrased questions are not refused too eagerly.
+RETRIEVAL_REFUSAL_THRESHOLD = 0.12
+
+
+def is_low_confidence(top_score: float | None) -> bool:
+    """True when retrieval is too weak to answer from (refuse)."""
+    return top_score is None or top_score < RETRIEVAL_REFUSAL_THRESHOLD
+
+
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _SENTENCE_RE = re.compile(r"[^.!?\n]+[.!?]?")
 _WHITESPACE_RE = re.compile(r"\s+")

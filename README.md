@@ -3,12 +3,12 @@
 ![Python](https://img.shields.io/badge/Python-3.12-blue)
 ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688)
 ![React](https://img.shields.io/badge/React-Vite-61dafb)
-![Tests](https://img.shields.io/badge/tests-26%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-30%20passing-brightgreen)
 ![PWA](https://img.shields.io/badge/PWA-installable-6d28d9)
 
 Upload a PDF, ask questions in simple language, and get answers **with sources and page numbers** — powered by a Retrieval-Augmented Generation (RAG) pipeline written **entirely from scratch**. No LangChain, no LlamaIndex, no vector database, not even sklearn: chunking, TF-IDF vectorization and cosine-similarity search are implemented by hand with `re`, `math` and `numpy`, so every step can be explained line by line.
 
-It also ships with a real **eval suite**: 15 prepared questions over a sample document that measure retrieval hit rate and answer quality, so quality is measured, not guessed.
+It also ships with a real **eval suite**: 45 prepared questions (direct, paraphrased, multi-hop and unanswerable) over a sample document that measure retrieval hit rate, MRR, correct refusal and answer quality, so quality is measured, not guessed.
 
 ## 🚀 Live Demo
 
@@ -27,9 +27,9 @@ It also ships with a real **eval suite**: 15 prepared questions over a sample do
 - 🎯 **Cosine similarity search** — the most relevant chunks are retrieved for every question
 - 🤖 **Grounded answers** — Google Gemini answers *only* from the retrieved context, cites sources as `[1]`, `[2]`, and says *"Document me ye jankari nahi hai"* when the document does not contain the answer
 - 📌 **Source cards** — every answer shows the exact chunk, file name, page number and match score
-- 📝 **Eval suite** — 15-question benchmark with per-question pass/fail, retrieval hit rate and answer keyword score, runnable from the UI or CLI
+- 📝 **Eval suite** — 45-question benchmark (direct, paraphrased, multi-hop, unanswerable) with per-question pass/fail, hit rate@3, MRR, correct-refusal rate and answer keyword score, runnable from the UI or CLI
 - 📱 **Installable PWA** — manifest + service worker, works on mobile, responsive layout
-- 🧪 **26 pytest tests** covering chunking, TF-IDF ranking, eval scoring, Gemini model fallback/discovery and reliability
+- 🧪 **30 pytest tests** covering chunking, TF-IDF ranking, eval scoring, Gemini model fallback/discovery and reliability
 
 ## 🏗️ Architecture
 
@@ -43,7 +43,7 @@ flowchart LR
         API["REST API<br/>/upload /ask /documents<br/>/evals/run /evals/results"]
         RAG["RAG from scratch<br/>chunking → TF-IDF →<br/>cosine search"]
         STORE[("JSON store<br/>documents + chunks<br/>+ vectors")]
-        EVALS["Eval suite<br/>15 questions<br/>hit rate + answer score"]
+        EVALS["Eval suite<br/>45 questions<br/>hit rate + MRR + refusal"]
     end
 
     GEMINI["Google Gemini API<br/>(answer generation)"]
@@ -74,10 +74,12 @@ flowchart LR
 
 ## 📝 Evals — Measuring Quality
 
-Most RAG demos never check whether they actually work. DocuLens includes an eval suite over a built-in sample document (science and general-knowledge notes, 10 chunks) with **15 questions**, each with expected keywords:
+Most RAG demos never check whether they actually work. DocuLens includes an eval suite over a built-in sample document (science and general-knowledge notes, 10 chunks) with **45 questions**: 20 direct, 10 paraphrased (different words, same meaning), 5 multi-hop (combining two facts) and 10 unanswerable (the answer is deliberately not in the document).
 
-- **Retrieval hit rate** — does at least one expected keyword appear in the top-3 retrieved chunks? Runs fully offline, no API key needed.
-- **Answer keyword score** — when `GEMINI_API_KEY` is set, answers are generated and scored by how many expected keywords they contain. Without a key this step is honestly marked `not_run` — no fake numbers.
+- **Hit rate@3** (35 answerable questions) — does at least one expected keyword appear in the top-3 retrieved chunks? Runs fully offline, no API key needed.
+- **MRR** (answerable) — mean reciprocal rank of the first relevant chunk; 1.000 means the right chunk was always ranked first.
+- **Correct-refusal rate** (10 unanswerable) — the system must refuse instead of guessing. If the best chunk scores below the refusal threshold (cosine < 0.12, tuned on this set), the app refuses before calling the LLM; near-miss questions that share words with the document (e.g. "first land on the Moon") rely on the grounded prompt refusing.
+- **Answer keyword score** (answerable) — when `GEMINI_API_KEY` is set, answers are generated and scored by how many expected keywords they contain. Without a key this step is honestly marked `not_run`, and errored answers never count as passes — no fake numbers.
 
 Run it from the **Evals tab** in the UI, or from the CLI:
 
@@ -86,7 +88,7 @@ cd backend
 python -m evals.run_evals
 ```
 
-On the built-in sample set, retrieval hit rate measured during development was **15/15 (100%)**. That is a small, curated sample written for this project — it shows the pipeline works end to end, not that retrieval is perfect on arbitrary documents. Run the evals yourself to see your score.
+Measured offline during development (no API key): **hit rate@3 35/35 (100%)**, **MRR 1.000**, **correct refusal 7/10 (70%)** by the score threshold alone — the 3 remaining near-miss questions need the LLM's grounded refusal, which only runs with a key. That is a small, curated sample written for this project — it shows the pipeline works end to end, not that retrieval is perfect on arbitrary documents. Run the evals yourself to see your score.
 
 ## 🛠️ Tech Stack
 
@@ -98,7 +100,7 @@ On the built-in sample set, retrieval hit rate measured during development was *
 | PDF parsing | `pypdf` |
 | LLM | Google Gemini (`gemini-2.5-flash`) over plain HTTPS with `requests` |
 | Storage | JSON file (`backend/data/store.json`) — no external DB in v1 |
-| Tests | pytest (26 tests) |
+| Tests | pytest (30 tests) |
 | Deployment | Vercel (frontend) + Render free tier (backend) |
 
 ## 🚀 Local Setup
