@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
 
 // Animated circular progress ring with a counting-up number.
-function ScoreRing({ percent, label, sublabel, gradId, delay = 0 }) {
+function ScoreRing({ percent, label, explain, sublabel, gradId, colors, accent, delay = 0 }) {
   const [shown, setShown] = useState(0);
   const frameRef = useRef(null);
   const radius = 52;
@@ -33,13 +33,13 @@ function ScoreRing({ percent, label, sublabel, gradId, delay = 0 }) {
   const offset = circumference * (1 - Math.min(100, shown) / 100);
 
   return (
-    <div className="ring-card rise" style={{ "--d": `${delay}ms` }}>
+    <div className={`ring-card accent-${accent || "violet"} rise`} style={{ "--d": `${delay}ms` }}>
       <div className="ring-wrap">
         <svg viewBox="0 0 128 128" className="ring-svg" aria-hidden="true">
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stopColor="#a78bfa" />
-              <stop offset="1" stopColor="#22d3ee" />
+              <stop offset="0" stopColor={colors?.[0] || "#a78bfa"} />
+              <stop offset="1" stopColor={colors?.[1] || "#22d3ee"} />
             </linearGradient>
           </defs>
           <circle cx="64" cy="64" r={radius} className="ring-track" />
@@ -58,6 +58,7 @@ function ScoreRing({ percent, label, sublabel, gradId, delay = 0 }) {
         </div>
       </div>
       <div className="ring-label">{label}</div>
+      {explain && <div className="ring-explain">{explain}</div>}
       <div className="ring-sub">{sublabel}</div>
     </div>
   );
@@ -92,7 +93,7 @@ export default function EvalsPanel({ report, running, onRun }) {
     <div className="evals">
       <div className="evals-head">
         <div>
-          <h2>Evals — grading the AI</h2>
+          <h2>📊 Evals — the AI report card</h2>
           <p className="muted">
             Forty-five prepared questions — direct, paraphrased, multi-hop
             and unanswerable — are asked against a sample document. The
@@ -118,6 +119,9 @@ export default function EvalsPanel({ report, running, onRun }) {
             <ScoreRing
               percent={report.summary.retrieval_hit_rate_percent}
               label="Hit rate @3"
+              explain="Did we find the right page?"
+              accent="teal"
+              colors={["#2dd4bf", "#34d399"]}
               gradId="ring-grad-retrieval"
               delay={0}
               sublabel={`Right chunk in top 3 for ${report.summary.retrieval_hits} of ${report.summary.answerable_questions ?? report.summary.total_questions} answerable questions`}
@@ -129,6 +133,9 @@ export default function EvalsPanel({ report, running, onRun }) {
                   : Math.round(report.summary.mrr * 100)
               }
               label="MRR"
+              explain="Was the right page ranked first?"
+              accent="blue"
+              colors={["#38bdf8", "#818cf8"]}
               gradId="ring-grad-mrr"
               delay={100}
               sublabel={
@@ -140,6 +147,9 @@ export default function EvalsPanel({ report, running, onRun }) {
             <ScoreRing
               percent={report.summary.correct_refusal_rate_percent}
               label="Correct refusal"
+              explain="Did it say “not in the document” instead of guessing?"
+              accent="amber"
+              colors={["#fbbf24", "#fb923c"]}
               gradId="ring-grad-refusal"
               delay={200}
               sublabel={
@@ -152,6 +162,9 @@ export default function EvalsPanel({ report, running, onRun }) {
             <ScoreRing
               percent={report.summary.answer_score_percent}
               label="Answer score"
+              explain="Did the answer contain the right facts?"
+              accent="violet"
+              colors={["#a78bfa", "#e879f9"]}
               gradId="ring-grad-answer"
               delay={300}
               sublabel={
@@ -166,12 +179,15 @@ export default function EvalsPanel({ report, running, onRun }) {
               <ScoreRing
                 percent={Math.round(judge.avg_overall * 10)}
                 label="LLM judge"
+              explain="An AI examiner marks each answer out of 10"
+              accent="pink"
+              colors={["#f472b6", "#fb7185"]}
                 gradId="ring-grad-judge"
                 delay={350}
                 sublabel={`Groundedness ${judge.avg_groundedness}/10 · correctness ${judge.avg_correctness}/10 over ${judge.judged} answers (${judge.excluded} excluded)`}
               />
             )}
-            <div className="ring-card info-card rise" style={{ "--d": "400ms" }}>
+            <div className="ring-card info-card accent-slate rise" style={{ "--d": "400ms" }}>
               <div className="info-big">{report.summary.total_questions}</div>
               <div className="ring-label">Test questions</div>
               <div className="ring-sub">
@@ -189,7 +205,7 @@ export default function EvalsPanel({ report, running, onRun }) {
 
           <div className="cache-strip rise" style={{ "--d": "430ms" }}>
             <span>
-              ⚡ Semantic cache:{" "}
+              <strong className="cache-title">⚡ Semantic cache</strong> — repeat questions answered instantly, no AI call:{" "}
               {cacheStats
                 ? `${cacheStats.hits} hits · ${cacheStats.misses} misses` +
                   (cacheStats.hit_rate_percent !== null

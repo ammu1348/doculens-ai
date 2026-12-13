@@ -1,6 +1,6 @@
 /* DocuLens AI service worker: makes the app installable (PWA).
    Simple cache-first for the app shell; API calls always go to network. */
-const CACHE_NAME = "doculens-ai-v3";
+const CACHE_NAME = "doculens-ai-v4";
 const APP_SHELL = ["/", "/index.html", "/manifest.json", "/icon.svg"];
 
 self.addEventListener("install", (event) => {

@@ -31,6 +31,9 @@ export default function Sidebar({
 
       {/* Upload dropzone: drag a PDF here, or click to choose one.
           The id lets the hero "Upload a PDF" button open the same picker. */}
+      <h2 className="sidebar-title step-title step-upload rise" style={{ "--d": "40ms" }}>
+        <span className="step-num">1</span> Upload your PDF
+      </h2>
       <div
         id="upload-dropzone"
         className={`dropzone rise ${dragOver ? "drag-over" : ""} ${uploading ? "busy" : ""}`}
@@ -60,6 +63,7 @@ export default function Sidebar({
           {uploading ? <span className="spinner" /> : "⇪"}
         </div>
         <strong>{uploading ? "Reading your PDF…" : "Drop your PDF here"}</strong>
+        <span className="dropzone-hint">Notes, papers, reports — any text PDF</span>
         <span>or click to browse · max 10 MB</span>
         <input
           ref={fileInputRef}
@@ -73,8 +77,8 @@ export default function Sidebar({
         />
       </div>
 
-      <h2 className="sidebar-title rise" style={{ "--d": "140ms" }}>
-        My Documents
+      <h2 className="sidebar-title step-title step-docs rise" style={{ "--d": "140ms" }}>
+        <span className="step-num">2</span> Choose a document
       </h2>
       {documents.length === 0 ? (
         <p className="muted rise" style={{ "--d": "200ms" }}>
@@ -134,7 +138,7 @@ export default function Sidebar({
       )}
 
       <div className="how-box rise" style={{ "--d": "320ms" }}>
-        <h3>How the lens works</h3>
+        <h3>How DocuLens works</h3>
         <ol>
           <li>Your PDF is split into small chunks</li>
           <li>Each chunk becomes TF-IDF numbers — hand-written code</li>

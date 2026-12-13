@@ -265,10 +265,22 @@ export default function Chat({
               finds the answer inside it and shows the exact page it came
               from. It never makes things up.
             </p>
-            <div className="hero-pills rise" style={{ "--d": "240ms" }}>
-              <span>Upload a PDF</span>
-              <span>Ask a question</span>
-              <span>Verify the source</span>
+            <div className="hero-steps rise" style={{ "--d": "240ms" }}>
+              <div className="hero-step step-violet">
+                <span className="hero-step-num">1</span>
+                <strong>Upload</strong>
+                <span>Drop any text PDF</span>
+              </div>
+              <div className="hero-step step-teal">
+                <span className="hero-step-num">2</span>
+                <strong>Ask</strong>
+                <span>Type your question</span>
+              </div>
+              <div className="hero-step step-amber">
+                <span className="hero-step-num">3</span>
+                <strong>Verify</strong>
+                <span>Answer + exact page source</span>
+              </div>
             </div>
             {!hasDocuments && (
               <button
@@ -279,7 +291,7 @@ export default function Chat({
                   document.getElementById("upload-dropzone")?.click()
                 }
               >
-                Upload a PDF
+                ⬆ Upload a PDF to start
               </button>
             )}
           </div>
@@ -288,6 +300,7 @@ export default function Chat({
         {messages.map((msg, i) =>
           msg.role === "user" ? (
             <div key={i} className="message user">
+              <div className="msg-label label-you">You asked</div>
               <div className="bubble user-bubble">{msg.text}</div>
             </div>
           ) : (
@@ -295,6 +308,9 @@ export default function Chat({
               key={i}
               className={`message assistant ${msg.isError ? "is-error" : ""}`}
             >
+              <div className="msg-label label-ai">
+                {msg.isError ? "⚠ Something went wrong" : "✦ DocuLens answer"}
+              </div>
               <div className="bubble ai-bubble">
                 <AnswerText
                   text={msg.text}
@@ -304,7 +320,7 @@ export default function Chat({
               </div>
               {msg.sources?.length > 0 && (
                 <div className="sources">
-                  <div className="sources-title">Sources the lens found</div>
+                  <div className="sources-title">📚 Sources — the exact pages this answer came from. Click a number like [1] in the answer to jump to it.</div>
                   {msg.sources.map((source, j) => (
                     <SourceCard
                       key={j}

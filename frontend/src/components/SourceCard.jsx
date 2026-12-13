@@ -27,13 +27,13 @@ const SourceCard = forwardRef(function SourceCard(
   return (
     <article
       ref={ref}
-      className={`source-card ${highlighted ? "highlight" : ""}`}
+      className={`source-card mode-${source.retrieval_mode === "hybrid" ? "hybrid" : source.retrieval === "overview" ? "overview" : "match"} ${highlighted ? "highlight" : ""}`}
       aria-label={`Source ${index + 1}, ${source.filename}, page ${source.page}`}
     >
       <div className="source-head">
         <span className="source-badge">[{index + 1}]</span>
         <span className="source-file">{source.filename}</span>
-        <span className="source-page">Page {source.page}</span>
+        <span className="source-page">📄 Page {source.page}</span>
       </div>
       <p className="source-text">{snippet}</p>
       <div className="score-row">

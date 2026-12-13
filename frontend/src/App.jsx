@@ -154,6 +154,8 @@ export default function App() {
         <div className="aurora-blob blob-violet" />
         <div className="aurora-blob blob-cyan" />
         <div className="aurora-blob blob-indigo" />
+        <div className="aurora-blob blob-teal" />
+        <div className="aurora-blob blob-amber" />
       </div>
 
       <div className="layout">
@@ -178,18 +180,18 @@ export default function App() {
               <button
                 role="tab"
                 aria-selected={tab === "chat"}
-                className={tab === "chat" ? "tab active" : "tab"}
+                className={tab === "chat" ? "tab tab-ask active" : "tab tab-ask"}
                 onClick={() => setTab("chat")}
               >
-                Ask
+                <span className="tab-dot dot-violet" aria-hidden="true" /> Ask your PDF
               </button>
               <button
                 role="tab"
                 aria-selected={tab === "evals"}
-                className={tab === "evals" ? "tab active" : "tab"}
+                className={tab === "evals" ? "tab tab-evals active" : "tab tab-evals"}
                 onClick={() => setTab("evals")}
               >
-                Evals
+                <span className="tab-dot dot-teal" aria-hidden="true" /> Evals — AI report card
               </button>
             </div>
             <div className={`status status-${backendStatus}`} title={statusText}>
