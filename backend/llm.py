@@ -45,6 +45,64 @@ def _model_url(model: str) -> str:
         f"{model}:generateContent"
     )
 
+
+# Model names that cannot answer document questions, even if the API
+# lists them: embeddings, image/audio generation, question-answering
+# retrieval models, etc.
+_UNSUITABLE_MARKERS = ("embedding", "aqa", "imagen", "veo", "tts",
+                       "image", "audio", "live", "robotics", "computer-use")
+
+# Remember a model discovered via ListModels so later questions go
+# straight to a model this API key can actually use.
+_discovered_model: str | None = None
+
+
+def _rank_model(name: str) -> tuple:
+    """Lower is better: prefer stable flash models (fast, free tier)."""
+    lowered = name.lower()
+    return (
+        0 if "flash" in lowered else 1,
+        1 if "preview" in lowered or "exp" in lowered else 0,
+        0 if "lite" in lowered else 1,
+        lowered,
+    )
+
+
+def discover_model(api_key: str) -> str | None:
+    """Ask Gemini which models this key can use; return the best one.
+
+    The key travels in a header, never in the URL, so it cannot leak
+    into logs. Returns None if discovery fails for any reason.
+    """
+    global _discovered_model
+    if _discovered_model:
+        return _discovered_model
+    try:
+        response = requests.get(
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            headers={"x-goog-api-key": api_key},
+            timeout=30,
+        )
+        if response.status_code != 200:
+            return None
+        entries = response.json().get("models", [])
+    except (requests.RequestException, ValueError, AttributeError):
+        return None
+
+    candidates = []
+    for entry in entries:
+        name = str(entry.get("name", "")).removeprefix("models/")
+        methods = entry.get("supportedGenerationMethods", [])
+        if not name or "generateContent" not in methods:
+            continue
+        if any(marker in name.lower() for marker in _UNSUITABLE_MARKERS):
+            continue
+        candidates.append(name)
+    if not candidates:
+        return None
+    _discovered_model = sorted(candidates, key=_rank_model)[0]
+    return _discovered_model
+
 NOT_FOUND_MESSAGE = "This information is not in the document."
 
 
@@ -92,11 +150,9 @@ def generate_answer(question: str, sources: list[dict]) -> str:
         "contents": [{"parts": [{"text": build_prompt(question, sources)}]}],
         "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1024},
     }
-    models = [GEMINI_MODEL] + [m for m in FALLBACK_MODELS if m != GEMINI_MODEL]
-    response = None
-    for model in models:
+    def _ask(model: str):
         try:
-            response = requests.post(
+            return requests.post(
                 _model_url(model),
                 json=payload,
                 headers={"x-goog-api-key": api_key,
@@ -105,10 +161,26 @@ def generate_answer(question: str, sources: list[dict]) -> str:
             )
         except requests.RequestException as exc:
             raise LlmError(f"Could not reach the Gemini API: {exc}") from exc
+
+    models = [GEMINI_MODEL] + [m for m in FALLBACK_MODELS if m != GEMINI_MODEL]
+    if _discovered_model and _discovered_model not in models:
+        models.insert(0, _discovered_model)
+    response = None
+    for model in models:
+        response = _ask(model)
         if response.status_code not in (404, 429, 500, 502, 503, 504):
             break  # success, or a real error (bad key) worth reporting
         # 404 = model unavailable, 429 = rate limit, 5xx = busy server:
         # another model may still answer, so keep trying.
+
+    if response is not None and response.status_code == 404:
+        # Every configured model 404'd for this key. Ask Gemini which
+        # models the key can actually use and retry once with the best.
+        discovered = discover_model(api_key)
+        if discovered and discovered not in models:
+            response = _ask(discovered)
+            if response.status_code == 404:
+                globals()["_discovered_model"] = None  # stale; rediscover
 
     if response is None or response.status_code != 200:
         code = response.status_code if response is not None else "?"
@@ -119,7 +191,9 @@ def generate_answer(question: str, sources: list[dict]) -> str:
                     "usually not an API-key problem; please try again "
                     "in a minute.")
         elif code == 404:
-            hint = "None of the configured Gemini models is available for this API key."
+            hint = ("No Gemini model available to this API key could be "
+                    "found, even after asking Gemini for its model list. "
+                    "Please check the key's project and model access.")
         elif code in (400, 401, 403):
             hint = "Please check the API key and model access."
         else:
