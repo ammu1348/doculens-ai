@@ -157,7 +157,13 @@ def build_prompt(question: str, sources: list[dict]) -> str:
     )
 
 
-def generate_answer(question: str, sources: list[dict]) -> str:
+def generate_text(prompt: str) -> str:
+    """One raw Gemini completion with model fallback/discovery.
+
+    Shared by grounded answers (generate_answer) and the Phase 9
+    LLM-as-a-judge, so both get the same 404/429/5xx handling.
+    Raises LlmNotConfigured without a key, LlmError on API failure.
+    """
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise LlmNotConfigured(
@@ -166,7 +172,7 @@ def generate_answer(question: str, sources: list[dict]) -> str:
         )
 
     payload = {
-        "contents": [{"parts": [{"text": build_prompt(question, sources)}]}],
+        "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1024},
     }
     def _ask(model: str):
@@ -225,7 +231,11 @@ def generate_answer(question: str, sources: list[dict]) -> str:
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         raise LlmError("Gemini API returned an unexpected response.") from exc
 
-    answer = text.strip()
+    return text.strip()
+
+
+def generate_answer(question: str, sources: list[dict]) -> str:
+    answer = generate_text(build_prompt(question, sources))
     # Output guardrail: never show leaked prompt text, fake citations,
     # or exfiltration URLs/emails, even if the model was manipulated.
     ok, _reason = guardrails.check_output(answer, sources)

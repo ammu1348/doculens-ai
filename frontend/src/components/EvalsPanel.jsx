@@ -6,6 +6,7 @@
 // Answer score = did the answer contain the expected keywords?
 
 import { useEffect, useRef, useState } from "react";
+import { api } from "../api.js";
 
 // Animated circular progress ring with a counting-up number.
 function ScoreRing({ percent, label, sublabel, gradId, delay = 0 }) {
@@ -63,6 +64,30 @@ function ScoreRing({ percent, label, sublabel, gradId, delay = 0 }) {
 }
 
 export default function EvalsPanel({ report, running, onRun }) {
+  const [cacheStats, setCacheStats] = useState(null);
+  const [judge, setJudge] = useState(null);
+  const [judging, setJudging] = useState(false);
+
+  // Semantic cache stats (Phase 9): hits = LLM calls saved.
+  useEffect(() => {
+    api("/cache/stats").then(setCacheStats).catch(() => setCacheStats(null));
+  }, [report]);
+
+  useEffect(() => {
+    if (report?.judge) setJudge(report.judge);
+  }, [report]);
+
+  async function runJudge() {
+    setJudging(true);
+    try {
+      setJudge(await api("/evals/judge", { method: "POST" }));
+    } catch {
+      setJudge({ status: "error" });
+    } finally {
+      setJudging(false);
+    }
+  }
+
   return (
     <div className="evals">
       <div className="evals-head">
@@ -137,6 +162,15 @@ export default function EvalsPanel({ report, running, onRun }) {
                   : `Expected keywords in ${report.summary.answers_run} answers${report.summary.answers_errored ? ` · ${report.summary.answers_errored} errored` : ""}`
               }
             />
+            {judge?.status === "run" && (
+              <ScoreRing
+                percent={Math.round(judge.avg_overall * 10)}
+                label="LLM judge"
+                gradId="ring-grad-judge"
+                delay={350}
+                sublabel={`Groundedness ${judge.avg_groundedness}/10 · correctness ${judge.avg_correctness}/10 over ${judge.judged} answers (${judge.excluded} excluded)`}
+              />
+            )}
             <div className="ring-card info-card rise" style={{ "--d": "400ms" }}>
               <div className="info-big">{report.summary.total_questions}</div>
               <div className="ring-label">Test questions</div>
@@ -151,6 +185,35 @@ export default function EvalsPanel({ report, running, onRun }) {
                   : ""}
               </div>
             </div>
+          </div>
+
+          <div className="cache-strip rise" style={{ "--d": "430ms" }}>
+            <span>
+              ⚡ Semantic cache:{" "}
+              {cacheStats
+                ? `${cacheStats.hits} hits · ${cacheStats.misses} misses` +
+                  (cacheStats.hit_rate_percent !== null
+                    ? ` · ${cacheStats.hit_rate_percent}% hit rate`
+                    : "") +
+                  ` · ${cacheStats.api_calls_saved} LLM calls saved`
+                : "stats unavailable"}
+            </span>
+            <button
+              className="judge-btn"
+              onClick={runJudge}
+              disabled={judging}
+            >
+              {judging ? "Judging…" : "⚖️ Run LLM Judge"}
+            </button>
+            {judge && judge.status !== "run" && (
+              <span className="muted">
+                {judge.status === "not_run_no_api_key"
+                  ? "Judge not run — no API key configured"
+                  : judge.status === "not_run_no_eligible_answers"
+                    ? "Judge not run — no eligible answers yet"
+                    : `Judge status: ${judge.status}`}
+              </span>
+            )}
           </div>
 
           <div className="table-wrap rise" style={{ "--d": "460ms" }}>

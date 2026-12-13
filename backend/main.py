@@ -9,6 +9,8 @@ DELETE /documents/{id}         delete a document and its chunks
 POST   /ask                    {question, document_id?} -> answer + sources
 POST   /evals/run              run the eval suite on the sample document
 GET    /evals/results          last saved eval report (or null)
+POST   /evals/judge            LLM-as-a-judge scores for the last report
+GET    /cache/stats            semantic cache hits/misses/api calls saved
 """
 
 import io
@@ -19,8 +21,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
 
+import embeddings
 import store
-from evals.run_evals import load_results, run_evals
+from cache import answer_cache, document_key
+from evals.run_evals import RESULTS_PATH, load_results, run_evals
+from judge import run_judge_on_report
 from llm import LlmError, LlmNotConfigured, generate_answer
 from rag import is_low_confidence
 
@@ -62,6 +67,7 @@ def health() -> dict:
         "hybrid_retrieval": bool(
             os.environ.get("GEMINI_API_KEY", "").strip()
         ),
+        "cache": answer_cache.stats(),
     }
 
 
@@ -95,6 +101,8 @@ async def upload(file: UploadFile = File(...)) -> dict:
         )
 
     document = store.add_document(file.filename, pages)
+    # The corpus changed: previously cached answers may be stale.
+    answer_cache.invalidate()
     return {"status": "success", "document": document}
 
 
@@ -107,6 +115,7 @@ def documents() -> dict:
 def delete_document(document_id: str) -> dict:
     if not store.delete_document(document_id):
         raise HTTPException(status_code=404, detail="Document not found.")
+    answer_cache.invalidate()
     return {"status": "deleted", "id": document_id}
 
 
@@ -115,6 +124,37 @@ def ask(request: AskRequest) -> dict:
     question = request.question.strip()
     if not question:
         raise HTTPException(status_code=400, detail="Please type a question.")
+
+    # Phase 9 semantic cache: a paraphrase of an already-answered
+    # question (same document set, embedding cosine >= threshold)
+    # returns the saved answer with no retrieval and no LLM call.
+    # Without embeddings it still matches the exact normalized
+    # question. Upload/delete invalidates, so hits are never stale.
+    if request.document_id:
+        doc_key = document_key([request.document_id])
+    else:
+        doc_key = document_key(
+            [d["id"] for d in store.list_documents()]
+        )
+    question_embedding, _cache_embedding_status = (
+        embeddings.embed_query(question) if doc_key else (None, "no_documents")
+    )
+    cached = (
+        answer_cache.lookup(question, doc_key, question_embedding)
+        if doc_key else None
+    )
+    if cached is not None:
+        return {
+            "answer": cached["answer"],
+            "sources": cached["sources"],
+            "debug": {
+                "retrieval": "cache_hit",
+                "cached": True,
+                "cache_similarity": cached["similarity"],
+                "matched_question": cached["question"],
+                "cache": answer_cache.stats(),
+            },
+        }
 
     sources, retrieval_debug = store.search_chunks_with_debug(
         question, document_id=request.document_id, top_k=4
@@ -192,11 +232,14 @@ def ask(request: AskRequest) -> dict:
             },
         )
 
+    if doc_key:
+        answer_cache.store(question, doc_key, answer, sources,
+                           question_embedding)
     return {
         "answer": answer,
         "sources": sources,
         "debug": {"retrieval": "ok", "chunks_retrieved": len(sources),
-                  **retrieval_debug},
+                  "cached": False, **retrieval_debug},
     }
 
 
@@ -211,3 +254,33 @@ def evals_run(compare: bool = True) -> dict:
 @app.get("/evals/results")
 def evals_results() -> dict:
     return {"report": load_results()}
+
+
+@app.get("/cache/stats")
+def cache_stats() -> dict:
+    """Semantic cache: hits, misses, hit rate, LLM calls saved."""
+    return answer_cache.stats()
+
+
+@app.post("/evals/judge")
+def evals_judge() -> dict:
+    """LLM-as-a-judge over the last eval report's answers.
+
+    Honest without a key: status not_run_no_api_key, scores null.
+    Errored/refused answers are excluded, never scored as zero.
+    """
+    report = load_results()
+    if not report:
+        return {"status": "not_run_no_eval_report",
+                "note": "Run the evals first (POST /evals/run)."}
+    judged = run_judge_on_report(report)
+    report["judge"] = judged
+    try:
+        import json
+
+        RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with open(RESULTS_PATH, "w", encoding="utf-8") as fh:
+            json.dump(report, fh, indent=2)
+    except OSError:
+        pass  # the response still carries the judge summary
+    return judged

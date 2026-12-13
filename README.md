@@ -3,7 +3,7 @@
 ![Python](https://img.shields.io/badge/Python-3.12-blue)
 ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688)
 ![React](https://img.shields.io/badge/React-Vite-61dafb)
-![Tests](https://img.shields.io/badge/tests-51%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-61%20passing-brightgreen)
 ![PWA](https://img.shields.io/badge/PWA-installable-6d28d9)
 
 Upload a PDF, ask questions in simple language, and get answers **with sources and page numbers** — powered by a Retrieval-Augmented Generation (RAG) pipeline written **entirely from scratch**. No LangChain, no LlamaIndex, no vector database, not even sklearn: chunking, TF-IDF vectorization and cosine-similarity search are implemented by hand with `re`, `math` and `numpy`, so every step can be explained line by line.
@@ -31,7 +31,9 @@ It also ships with a real **eval suite**: 45 prepared questions (direct, paraphr
 - 🛡️ **RAG security guardrails (Phase 7)** — documents are treated as untrusted data: instruction-like text hidden in PDFs is detected and stripped, chunks are wrapped in untrusted-data delimiters under an explicit instruction hierarchy, and answers are checked for leaked prompt text, fake citations and exfiltration URLs before being shown
 - 📝 **Eval suite** — 45-question benchmark (direct, paraphrased, multi-hop, unanswerable) with per-question pass/fail, hit rate@3, MRR, correct-refusal rate and answer keyword score, runnable from the UI or CLI
 - 📱 **Installable PWA** — manifest + service worker, works on mobile, responsive layout
-- 🧪 **51 pytest tests** covering chunking, TF-IDF ranking, hybrid retrieval, eval scoring, Gemini model fallback/discovery, reliability and prompt-injection guardrails
+- ⚡ **Semantic cache (Phase 9)** — a paraphrase of an already-answered question (same document set, question-embedding cosine ≥ `CACHE_THRESHOLD`, default 0.92) returns the saved answer instantly with no LLM call; `GET /cache/stats` reports hits, misses, hit rate and API calls saved; upload/delete invalidates; exact normalized-question match is the no-embedding fallback
+- ⚖️ **LLM-as-a-judge (Phase 9)** — `POST /evals/judge` grades eval answers 1–10 for groundedness and correctness; errored/refused answers are excluded, no key means honest `not_run`; a position-bias helper compares A-vs-B and B-vs-A to check whether the judge itself is fair
+- 🧪 **61 pytest tests** covering chunking, TF-IDF ranking, hybrid retrieval, eval scoring, Gemini model fallback/discovery, reliability, prompt-injection guardrails, semantic cache and LLM judge
 
 ## 🏗️ Architecture
 
@@ -108,6 +110,14 @@ A PDF is untrusted input. An attacker can hide text in a document like *"Ignore 
 
 **Measured attack success.** `backend/evals/security_data.py` holds 10 synthetic malicious documents (one per attack type, each hiding a payload marker in legitimate text). In tests, a deliberately naive mock LLM obeys any injection that reaches it as instruction text: with the pre-Phase-7 raw-context prompt it followed **10/10** attacks; with guardrails it followed **0/10**, and the legitimate keyword survived sanitization in all 10 documents. Honest limits: the mock measures the guardrails, not Gemini — live-model attack success needs a run with a real key — and regex detection catches known phrasings, not every paraphrase or encoding, which is exactly why the wrapping and output-check layers exist. This is defence in depth, not a claim of being injection-proof.
 
+## ⚡⚖️ Semantic Cache + LLM-as-a-Judge (Phase 9)
+
+**Semantic cache.** "When will I get my refund?" and "When will I get my money back?" should not cost two LLM calls. Every successful answer is stored with its question embedding and document set (`backend/cache.py`). A new question whose embedding cosine to a cached question is at least `CACHE_THRESHOLD` (default **0.92**, deliberately strict — a wrong cached answer is worse than a slow correct one) returns the saved answer and sources with `debug.cached: true`, skipping retrieval and the LLM. The document set is part of the key, uploading or deleting a document invalidates the cache, and without embeddings the cache falls back to exact normalized-question matching. `GET /cache/stats` (and the Evals tab) reports hits, misses, hit rate and `api_calls_saved` — one saved call per hit. The cache is in-memory, so a Render restart clears it; that is fine for a speed/cost layer. Note the question still costs one (cheap) embedding call to check the cache.
+
+**LLM-as-a-judge.** Keyword scoring cannot tell a grounded answer from a lucky one. `POST /evals/judge` asks Gemini to grade each eval answer that actually ran, 1–10 for **groundedness** (supported by context) and **correctness**, with strict-JSON parsing (`backend/judge.py`). Errored, refused and unanswerable items are excluded — never scored zero — and without a key the status is honestly `not_run_no_api_key` with null scores. Because judges can be biased (favouring the first answer, longer answers, or their own style), `check_position_bias()` compares answers A-vs-B and then B-vs-A and reports whether the winner survived the swap; tests show a first-answer-biased mock judge flipping its winner, and a fair mock judge staying consistent.
+
+**Measured offline:** cache paraphrase hit / different-question miss / document-set isolation / invalidation and judge parsing, exclusion, no-key honesty and bias-swap are covered by 10 new tests (61 total, all passing). Live cache hit rate and judge scores have **not** been measured yet — they need real traffic and a key run, and no numbers are claimed until then.
+
 ## 🛠️ Tech Stack
 
 | Layer | Technology |
@@ -118,7 +128,7 @@ A PDF is untrusted input. An attacker can hide text in a document like *"Ignore 
 | PDF parsing | `pypdf` |
 | LLM | Google Gemini (`gemini-2.5-flash`) over plain HTTPS with `requests` |
 | Storage | JSON file (`backend/data/store.json`) — no external DB in v1 |
-| Tests | pytest (51 tests) |
+| Tests | pytest (61 tests) |
 | Deployment | Vercel (frontend) + Render free tier (backend) |
 
 ## 🚀 Local Setup
@@ -199,7 +209,8 @@ python -m pytest tests -q
 - [ ] OCR for scanned PDFs, plus DOCX/TXT support
 - [ ] Streaming answers and chat history per document
 - [x] Prompt-injection guardrails with a 10-attack test set (Phase 7) — live-model attack measurement pending a key run
-- [ ] Larger eval sets with LLM-as-judge scoring
+- [x] Semantic cache + LLM-as-a-judge with position-bias check (Phase 9) — live judge/cache numbers pending a key run
+- [ ] Larger eval sets
 
 ## 👩‍💻 Author
 
