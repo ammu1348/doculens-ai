@@ -83,30 +83,141 @@ function HeroLens() {
   );
 }
 
-// Turn "[1]" inside answer text into clickable citation chips.
+// Safe mini-markdown for AI answers: **bold**, *italic*, `code`,
+// bullet/numbered lists, headings and line breaks. No raw HTML is ever
+// injected — everything becomes React nodes.
+// "[1]" citations still become clickable chips, even inside bold text.
+const INLINE_RE =
+  /(\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|\*[^*\n]+\*|_[^_\n]+_|`[^`\n]+`|\[\d+\])/g;
+
+function renderInline(text, sourceCount, onCite, keyPrefix) {
+  return text.split(INLINE_RE).filter(Boolean).map((part, i) => {
+    const key = `${keyPrefix}-${i}`;
+    const cite = part.match(/^\[(\d+)\]$/);
+    if (cite) {
+      const n = Number(cite[1]);
+      if (n >= 1 && n <= sourceCount) {
+        return (
+          <button
+            key={key}
+            type="button"
+            className="cite-chip"
+            onClick={() => onCite(n - 1)}
+            aria-label={`Show source ${n}`}
+          >
+            {n}
+          </button>
+        );
+      }
+      return <span key={key}>{part}</span>;
+    }
+    if (part.startsWith("***") && part.endsWith("***") && part.length > 6) {
+      return (
+        <strong key={key}>
+          <em>{renderInline(part.slice(3, -3), sourceCount, onCite, key)}</em>
+        </strong>
+      );
+    }
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={key}>
+          {renderInline(part.slice(2, -2), sourceCount, onCite, key)}
+        </strong>
+      );
+    }
+    if (
+      ((part.startsWith("*") && part.endsWith("*")) ||
+        (part.startsWith("_") && part.endsWith("_"))) &&
+      part.length > 2
+    ) {
+      return (
+        <em key={key}>
+          {renderInline(part.slice(1, -1), sourceCount, onCite, key)}
+        </em>
+      );
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return <code key={key}>{part.slice(1, -1)}</code>;
+    }
+    return <span key={key}>{part}</span>;
+  });
+}
+
 function AnswerText({ text, sourceCount, onCite }) {
-  const parts = text.split(/(\[\d+\])/g);
+  const blocks = [];
+  let list = null; // { type: "ul" | "ol", items: [] }
+  let para = [];
+
+  const flushPara = () => {
+    if (para.length) blocks.push({ type: "p", lines: para });
+    para = [];
+  };
+  const flushList = () => {
+    if (list) blocks.push(list);
+    list = null;
+  };
+
+  for (const rawLine of String(text || "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    const bullet = line.match(/^(?:[-*•])\s+(.*)$/);
+    const numbered = line.match(/^\d+[.)]\s+(.*)$/);
+    const heading = line.match(/^#{1,6}\s+(.*)$/);
+    if (!line) {
+      flushPara();
+      flushList();
+    } else if (bullet) {
+      flushPara();
+      if (!list || list.type !== "ul") {
+        flushList();
+        list = { type: "ul", items: [] };
+      }
+      list.items.push(bullet[1]);
+    } else if (numbered) {
+      flushPara();
+      if (!list || list.type !== "ol") {
+        flushList();
+        list = { type: "ol", items: [] };
+      }
+      list.items.push(numbered[1]);
+    } else if (heading) {
+      flushPara();
+      flushList();
+      blocks.push({ type: "p", lines: [`**${heading[1]}**`] });
+    } else {
+      flushList();
+      para.push(line);
+    }
+  }
+  flushPara();
+  flushList();
+
   return (
-    <p className="answer-text">
-      {parts.map((part, i) => {
-        const match = part.match(/^\[(\d+)\]$/);
-        const n = match ? Number(match[1]) : 0;
-        if (match && n >= 1 && n <= sourceCount) {
+    <div className="answer-text">
+      {blocks.map((block, bi) => {
+        if (block.type === "ul" || block.type === "ol") {
+          const Tag = block.type;
           return (
-            <button
-              key={i}
-              type="button"
-              className="cite-chip"
-              onClick={() => onCite(n - 1)}
-              aria-label={`Show source ${n}`}
-            >
-              {n}
-            </button>
+            <Tag key={bi} className="answer-list">
+              {block.items.map((item, ii) => (
+                <li key={ii}>
+                  {renderInline(item, sourceCount, onCite, `${bi}-${ii}`)}
+                </li>
+              ))}
+            </Tag>
           );
         }
-        return <span key={i}>{part}</span>;
+        return (
+          <p key={bi} className="answer-para">
+            {block.lines.map((line, li) => (
+              <span key={li}>
+                {li > 0 && <br />}
+                {renderInline(line, sourceCount, onCite, `${bi}-${li}`)}
+              </span>
+            ))}
+          </p>
+        );
       })}
-    </p>
+    </div>
   );
 }
 

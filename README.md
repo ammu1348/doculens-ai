@@ -3,15 +3,19 @@
 ![Python](https://img.shields.io/badge/Python-3.12-blue)
 ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688)
 ![React](https://img.shields.io/badge/React-Vite-61dafb)
-![Tests](https://img.shields.io/badge/tests-18%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-26%20passing-brightgreen)
 ![PWA](https://img.shields.io/badge/PWA-installable-6d28d9)
 
 Upload a PDF, ask questions in simple language, and get answers **with sources and page numbers** — powered by a Retrieval-Augmented Generation (RAG) pipeline written **entirely from scratch**. No LangChain, no LlamaIndex, no vector database, not even sklearn: chunking, TF-IDF vectorization and cosine-similarity search are implemented by hand with `re`, `math` and `numpy`, so every step can be explained line by line.
 
 It also ships with a real **eval suite**: 15 prepared questions over a sample document that measure retrieval hit rate and answer quality, so quality is measured, not guessed.
 
-> Live demo: _add your Vercel link here after deploying_
-> Backend: _add your Render link here after deploying_
+## 🚀 Live Demo
+
+- **Frontend:** https://doculens-ai-gilt.vercel.app
+- **Backend API:** https://doculens-ai-jmoj.onrender.com
+
+> Note: the backend runs on Render's free tier, so the first request after a period of inactivity can take ~50 seconds while the service wakes up (cold start). After that, responses are fast.
 
 ---
 
@@ -25,7 +29,7 @@ It also ships with a real **eval suite**: 15 prepared questions over a sample do
 - 📌 **Source cards** — every answer shows the exact chunk, file name, page number and match score
 - 📝 **Eval suite** — 15-question benchmark with per-question pass/fail, retrieval hit rate and answer keyword score, runnable from the UI or CLI
 - 📱 **Installable PWA** — manifest + service worker, works on mobile, responsive layout
-- 🧪 **18 pytest tests** covering chunking, TF-IDF ranking and eval scoring
+- 🧪 **26 pytest tests** covering chunking, TF-IDF ranking, eval scoring, Gemini model fallback/discovery and reliability
 
 ## 🏗️ Architecture
 
@@ -92,9 +96,9 @@ On the built-in sample set, retrieval hit rate measured during development was *
 | Backend | Python, FastAPI, Uvicorn |
 | RAG core | Hand-written chunking / TF-IDF / cosine search (`re`, `math`, `numpy`) |
 | PDF parsing | `pypdf` |
-| LLM | Google Gemini (`gemini-2.0-flash`) over plain HTTPS with `requests` |
+| LLM | Google Gemini (`gemini-2.5-flash`) over plain HTTPS with `requests` |
 | Storage | JSON file (`backend/data/store.json`) — no external DB in v1 |
-| Tests | pytest (18 tests) |
+| Tests | pytest (26 tests) |
 | Deployment | Vercel (frontend) + Render free tier (backend) |
 
 ## 🚀 Local Setup
