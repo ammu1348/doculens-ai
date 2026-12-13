@@ -22,7 +22,7 @@ from pypdf import PdfReader
 import store
 from evals.run_evals import load_results, run_evals
 from llm import LlmError, LlmNotConfigured, generate_answer
-from rag import RETRIEVAL_REFUSAL_THRESHOLD, is_low_confidence
+from rag import is_low_confidence
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 
@@ -57,6 +57,11 @@ def health() -> dict:
         "service": "doculens-ai-backend",
         "documents": len(store.list_documents()),
         "llm_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+        # Same key powers Gemini embeddings for hybrid search; without
+        # it retrieval honestly falls back to TF-IDF only.
+        "hybrid_retrieval": bool(
+            os.environ.get("GEMINI_API_KEY", "").strip()
+        ),
     }
 
 
@@ -111,7 +116,9 @@ def ask(request: AskRequest) -> dict:
     if not question:
         raise HTTPException(status_code=400, detail="Please type a question.")
 
-    sources = store.search_chunks(question, document_id=request.document_id, top_k=4)
+    sources, retrieval_debug = store.search_chunks_with_debug(
+        question, document_id=request.document_id, top_k=4
+    )
 
     # Overview questions ("summarize", "key points", "what is this about")
     # share almost no words with the document, so keyword search finds
@@ -129,15 +136,22 @@ def ask(request: AskRequest) -> dict:
     # as "not in the document" and refused BEFORE calling the LLM, so
     # the model is never tempted to guess from irrelevant chunks.
     # Overview questions are exempt: they read from the start by design.
+    # The threshold matches the score scale actually used: TF-IDF
+    # cosine (0.12, tuned on evals) or hybrid score (0.30,
+    # provisional until live embedding evals tune it — see rag.py).
+    threshold = retrieval_debug["refusal_threshold"]
     top_score = sources[0].get("score") if sources else None
-    if not is_overview and is_low_confidence(top_score):
+    if not is_overview and is_low_confidence(top_score, threshold):
         return {
             "answer": "This information is not in the document.",
             "sources": [],
             "debug": {
                 "retrieval": "refused_low_score",
                 "top_score": top_score,
-                "refusal_threshold": RETRIEVAL_REFUSAL_THRESHOLD,
+                "refusal_threshold": threshold,
+                "retrieval_mode": retrieval_debug["retrieval_mode"],
+                "embedding_status": retrieval_debug["embedding_status"],
+                "alpha": retrieval_debug["alpha"],
                 "hint": "upload a PDF first, or try different words "
                 "from the document",
             },
@@ -163,7 +177,8 @@ def ask(request: AskRequest) -> dict:
             detail={
                 "message": str(exc),
                 "sources": sources,
-                "debug": {"retrieval": "ok", "llm": "not_configured"},
+                "debug": {"retrieval": "ok", "llm": "not_configured",
+                          **retrieval_debug},
             },
         )
     except LlmError as exc:
@@ -172,20 +187,25 @@ def ask(request: AskRequest) -> dict:
             detail={
                 "message": str(exc),
                 "sources": sources,
-                "debug": {"retrieval": "ok", "llm": "error"},
+                "debug": {"retrieval": "ok", "llm": "error",
+                          **retrieval_debug},
             },
         )
 
     return {
         "answer": answer,
         "sources": sources,
-        "debug": {"retrieval": "ok", "chunks_retrieved": len(sources)},
+        "debug": {"retrieval": "ok", "chunks_retrieved": len(sources),
+                  **retrieval_debug},
     }
 
 
 @app.post("/evals/run")
-def evals_run() -> dict:
-    return run_evals()
+def evals_run(compare: bool = True) -> dict:
+    # compare=true (default) also measures TF-IDF-only vs hybrid
+    # retrieval; hybrid numbers need a key, otherwise they are
+    # honestly reported as not measured.
+    return run_evals(compare_retrieval=compare)
 
 
 @app.get("/evals/results")

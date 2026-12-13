@@ -54,10 +54,22 @@ STOPWORDS = {
 # paraphrased questions are not refused too eagerly.
 RETRIEVAL_REFUSAL_THRESHOLD = 0.12
 
+# Hybrid scores (Phase 6) live on a different scale: embedding cosine
+# is rarely near 0 even for unrelated text, so a hybrid score of 0.12
+# would almost never refuse. 0.30 is a PROVISIONAL threshold chosen so
+# that, at alpha=0.5, a paraphrase with no shared words needs a strong
+# embedding match (~0.6) to pass, while an unrelated question (weak
+# TF-IDF, middling embedding ~0.45 -> hybrid ~0.22) still refuses.
+# It has NOT been tuned on live embedding numbers yet; run the eval
+# comparison with an API key (python -m evals.run_evals) and adjust.
+HYBRID_REFUSAL_THRESHOLD = 0.30
 
-def is_low_confidence(top_score: float | None) -> bool:
+
+def is_low_confidence(
+    top_score: float | None, threshold: float = RETRIEVAL_REFUSAL_THRESHOLD
+) -> bool:
     """True when retrieval is too weak to answer from (refuse)."""
-    return top_score is None or top_score < RETRIEVAL_REFUSAL_THRESHOLD
+    return top_score is None or top_score < threshold
 
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -200,22 +212,29 @@ class TfidfIndex:
 
     # -- searching ----------------------------------------------------
 
+    def all_scores(self, query: str) -> list[float]:
+        """TF-IDF cosine for EVERY chunk, in chunk order (hybrid input)."""
+        if self.vectors.shape[0] == 0 or not self.vocabulary:
+            return [0.0] * int(self.vectors.shape[0])
+        query_vector = self.transform(query)
+        if np.linalg.norm(query_vector) == 0:
+            return [0.0] * int(self.vectors.shape[0])
+        scores = self.vectors @ query_vector  # cosine, rows are unit length
+        return [float(score) for score in scores]
+
     def search(self, query: str, top_k: int = 4) -> list[tuple[int, float]]:
         """Return [(chunk_index, cosine_score), ...] best first.
 
         Only chunks with a positive score (at least one shared,
         meaningful word) are returned.
         """
-        if self.vectors.shape[0] == 0 or not self.vocabulary:
+        scores = self.all_scores(query)
+        if not scores:
             return []
-        query_vector = self.transform(query)
-        if np.linalg.norm(query_vector) == 0:
-            return []
-        scores = self.vectors @ query_vector  # cosine, rows are unit length
-        order = np.argsort(-scores)
+        order = np.argsort(-np.array(scores))
         results = []
         for idx in order[:top_k]:
-            score = float(scores[idx])
+            score = scores[int(idx)]
             if score > 0:
                 results.append((int(idx), score))
         return results

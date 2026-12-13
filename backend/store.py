@@ -13,7 +13,13 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from rag import TfidfIndex, chunk_pages
+import embeddings
+from rag import (
+    HYBRID_REFUSAL_THRESHOLD,
+    RETRIEVAL_REFUSAL_THRESHOLD,
+    TfidfIndex,
+    chunk_pages,
+)
 
 DATA_DIR = Path(__file__).parent / "data"
 STORE_PATH = DATA_DIR / "store.json"
@@ -56,17 +62,24 @@ def add_document(filename: str, pages: list[tuple[int, str]]) -> dict:
     """Chunk a document, store it, rebuild the index, return its summary."""
     chunks = chunk_pages(pages)
     doc_id = uuid.uuid4().hex[:12]
+    # Phase 6: embed chunks at upload time for hybrid search. If the
+    # embedding API is unavailable the document still uploads fine and
+    # search falls back to TF-IDF; the status is reported honestly.
+    vectors, embedding_status = embeddings.embed_texts(
+        [chunk["text"] for chunk in chunks]
+    )
     document = {
         "id": doc_id,
         "filename": filename,
         "pages": len(pages),
         "chunks": len(chunks),
         "uploaded_at": datetime.now(timezone.utc).isoformat(),
+        "embeddings": embedding_status,
     }
     with _lock:
         data = _load()
         data["documents"].append(document)
-        for chunk in chunks:
+        for i, chunk in enumerate(chunks):
             data["chunks"].append(
                 {
                     "id": uuid.uuid4().hex[:12],
@@ -74,6 +87,7 @@ def add_document(filename: str, pages: list[tuple[int, str]]) -> dict:
                     "filename": filename,
                     "page": chunk["page"],
                     "text": chunk["text"],
+                    "embedding": vectors[i] if vectors else None,
                 }
             )
         _rebuild_index(data)
@@ -99,45 +113,109 @@ def delete_document(document_id: str) -> bool:
     return True
 
 
-def search_chunks(
+def search_chunks_with_debug(
     question: str, document_id: str | None = None, top_k: int = 4
-) -> list[dict]:
-    """Retrieve the most relevant chunks for a question.
+) -> tuple[list[dict], dict]:
+    """Retrieve chunks by hybrid score; also return honest debug info.
 
-    Returns dicts with chunk_text, page, score and filename, best first.
+    Hybrid = alpha*TF-IDF cosine + (1-alpha)*embedding cosine
+    (alpha from HYBRID_ALPHA, default 0.5). When embeddings are
+    unavailable (no key, API error, old chunks that cannot be
+    backfilled) this is exactly the old TF-IDF-only search and
+    debug["retrieval_mode"] says "tfidf_fallback" with the reason.
     """
     with _lock:
         data = _load()
     chunks = data["chunks"]
+    debug: dict = {"retrieval_mode": "tfidf_fallback",
+                   "embedding_status": "not_run",
+                   "alpha": embeddings.get_alpha(),
+                   "refusal_threshold": RETRIEVAL_REFUSAL_THRESHOLD}
     if not chunks:
-        return []
+        return [], debug
 
     if document_id:
-        # Search inside one document only: build a small index for it so
-        # IDF reflects that document. Still fully hand-written TF-IDF.
-        doc_chunks = [c for c in chunks if c["document_id"] == document_id]
-        if not doc_chunks:
-            return []
+        pool = [c for c in chunks if c["document_id"] == document_id]
+        if not pool:
+            return [], debug
         index = TfidfIndex()
-        index.fit([c["text"] for c in doc_chunks])
-        hits = index.search(question, top_k=top_k)
-        pool = doc_chunks
+        index.fit([c["text"] for c in pool])
     else:
-        index = TfidfIndex.from_dict(data["index"])
-        hits = index.search(question, top_k=top_k)
         pool = chunks
+        index = TfidfIndex.from_dict(data["index"])
+    tfidf_scores = index.all_scores(question)
+    if len(tfidf_scores) != len(pool):  # stale index safety
+        index = TfidfIndex()
+        index.fit([c["text"] for c in pool])
+        tfidf_scores = index.all_scores(question)
 
-    return [
-        {
-            "chunk_text": pool[idx]["text"],
-            "page": pool[idx]["page"],
-            "score": round(score, 4),
-            "retrieval": "match",
-            "filename": pool[idx]["filename"],
-            "document_id": pool[idx]["document_id"],
-        }
-        for idx, score in hits
-    ]
+    # Backfill embeddings for chunks uploaded before Phase 6.
+    missing = [c for c in pool if not c.get("embedding")]
+    if missing:
+        vectors, status = embeddings.embed_texts(
+            [c["text"] for c in missing]
+        )
+        debug["embedding_status"] = status
+        if vectors:
+            with _lock:
+                fresh = _load()
+                by_id = {c["id"]: c for c in fresh["chunks"]}
+                for chunk, vector in zip(missing, vectors):
+                    chunk["embedding"] = vector
+                    if chunk["id"] in by_id:
+                        by_id[chunk["id"]]["embedding"] = vector
+                _save(fresh)
+
+    embedding_scores = None
+    if all(c.get("embedding") for c in pool):
+        query_vector, status = embeddings.embed_query(question)
+        debug["embedding_status"] = status
+        if query_vector:
+            embedding_scores = [
+                embeddings.cosine(query_vector, c["embedding"])
+                for c in pool
+            ]
+
+    alpha = debug["alpha"]
+    final_scores = embeddings.combine_scores(
+        tfidf_scores, embedding_scores, alpha
+    )
+    if embedding_scores is not None:
+        debug["retrieval_mode"] = "hybrid"
+        debug["refusal_threshold"] = HYBRID_REFUSAL_THRESHOLD
+
+    order = sorted(
+        range(len(pool)), key=lambda i: final_scores[i], reverse=True
+    )
+    results = []
+    for idx in order[:top_k]:
+        if final_scores[idx] <= 0:
+            continue  # TF-IDF fallback keeps the old positive-only rule
+        results.append(
+            {
+                "chunk_text": pool[idx]["text"],
+                "page": pool[idx]["page"],
+                "score": round(final_scores[idx], 4),
+                "tfidf_score": round(tfidf_scores[idx], 4),
+                "embedding_score": (
+                    round(embedding_scores[idx], 4)
+                    if embedding_scores is not None else None
+                ),
+                "retrieval": "match",
+                "retrieval_mode": debug["retrieval_mode"],
+                "filename": pool[idx]["filename"],
+                "document_id": pool[idx]["document_id"],
+            }
+        )
+    return results, debug
+
+
+def search_chunks(
+    question: str, document_id: str | None = None, top_k: int = 4
+) -> list[dict]:
+    """Retrieve the most relevant chunks for a question, best first."""
+    results, _debug = search_chunks_with_debug(question, document_id, top_k)
+    return results
 
 
 def first_chunks(document_id: str | None = None, limit: int = 6) -> list[dict]:

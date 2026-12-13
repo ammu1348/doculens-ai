@@ -3,7 +3,7 @@
 ![Python](https://img.shields.io/badge/Python-3.12-blue)
 ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688)
 ![React](https://img.shields.io/badge/React-Vite-61dafb)
-![Tests](https://img.shields.io/badge/tests-30%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-39%20passing-brightgreen)
 ![PWA](https://img.shields.io/badge/PWA-installable-6d28d9)
 
 Upload a PDF, ask questions in simple language, and get answers **with sources and page numbers** — powered by a Retrieval-Augmented Generation (RAG) pipeline written **entirely from scratch**. No LangChain, no LlamaIndex, no vector database, not even sklearn: chunking, TF-IDF vectorization and cosine-similarity search are implemented by hand with `re`, `math` and `numpy`, so every step can be explained line by line.
@@ -25,11 +25,12 @@ It also ships with a real **eval suite**: 45 prepared questions (direct, paraphr
 - ✂️ **Hand-written chunking** — overlapping ~800-character chunks split on sentence boundaries, each remembering its page number
 - 🔢 **Hand-written TF-IDF** — tokenization, term frequency and inverse document frequency implemented manually
 - 🎯 **Cosine similarity search** — the most relevant chunks are retrieved for every question
+- 🧠 **Hybrid retrieval (Phase 6)** — TF-IDF keyword score mixed with Gemini embedding meaning score (`hybrid = alpha*TF-IDF + (1-alpha)*embedding`, `HYBRID_ALPHA` default 0.5), so "car" can find "automobile"; falls back honestly to TF-IDF-only when embeddings are unavailable
 - 🤖 **Grounded answers** — Google Gemini answers *only* from the retrieved context, cites sources as `[1]`, `[2]`, and says *"Document me ye jankari nahi hai"* when the document does not contain the answer
 - 📌 **Source cards** — every answer shows the exact chunk, file name, page number and match score
 - 📝 **Eval suite** — 45-question benchmark (direct, paraphrased, multi-hop, unanswerable) with per-question pass/fail, hit rate@3, MRR, correct-refusal rate and answer keyword score, runnable from the UI or CLI
 - 📱 **Installable PWA** — manifest + service worker, works on mobile, responsive layout
-- 🧪 **30 pytest tests** covering chunking, TF-IDF ranking, eval scoring, Gemini model fallback/discovery and reliability
+- 🧪 **39 pytest tests** covering chunking, TF-IDF ranking, hybrid retrieval, eval scoring, Gemini model fallback/discovery and reliability
 
 ## 🏗️ Architecture
 
@@ -70,7 +71,9 @@ flowchart LR
 
 **4. Cosine similarity.** The question is turned into a TF-IDF vector the same way. Because all vectors have unit length, the dot product of the question vector and a chunk vector *is* their cosine similarity: 1.0 means identical direction, 0.0 means no shared meaningful words. The top-scoring chunks become the context.
 
-**5. Grounded generation.** The retrieved chunks and the question are sent to Gemini with strict instructions: answer only from the context, cite sources as `[1]`, `[2]`, and admit when the document does not contain the answer instead of hallucinating.
+**5. Hybrid ranking.** Chunks are embedded at upload time with the Gemini embedding API (`text-embedding-004`, discovered/fallback models if a key cannot use it) and the question is embedded at ask time. The final score mixes both signals: `hybrid = alpha * TF-IDF cosine + (1 - alpha) * embedding cosine`, with `alpha` from `HYBRID_ALPHA` (default 0.5; 1.0 = TF-IDF only, 0.0 = embeddings only). If there is no API key or the embedding API errors, search falls back to TF-IDF-only and the API debug output says `retrieval_mode: "tfidf_fallback"` with the reason — it never pretends hybrid ran. Because embedding cosine is rarely near 0 even for unrelated text, hybrid scores use a separate, higher refusal threshold (0.30, provisional — see Evals below) instead of the TF-IDF 0.12.
+
+**6. Grounded generation.** The retrieved chunks and the question are sent to Gemini with strict instructions: answer only from the context, cite sources as `[1]`, `[2]`, and admit when the document does not contain the answer instead of hallucinating.
 
 ## 📝 Evals — Measuring Quality
 
@@ -88,6 +91,8 @@ cd backend
 python -m evals.run_evals
 ```
 
+**TF-IDF vs hybrid comparison.** Every eval run also reports a `retrieval_comparison` section: hit rate@3, MRR and threshold-only correct refusal for TF-IDF-only and for hybrid, on the same 45 questions (`python -m evals.run_evals`, or `--no-compare` to skip; the API endpoint accepts `?compare=false`). Hybrid numbers are measured only when the embedding API actually runs with a key; without one they are reported as `null` with status `not_configured` — never copied from the TF-IDF numbers. **Live hybrid numbers have not been measured yet** (development runs had no key), and the hybrid refusal threshold (0.30) is provisional until that key run tunes it.
+
 Measured offline during development (no API key): **hit rate@3 35/35 (100%)**, **MRR 1.000**, **correct refusal 7/10 (70%)** by the score threshold alone — the 3 remaining near-miss questions need the LLM's grounded refusal, which only runs with a key. That is a small, curated sample written for this project — it shows the pipeline works end to end, not that retrieval is perfect on arbitrary documents. Run the evals yourself to see your score.
 
 ## 🛠️ Tech Stack
@@ -100,7 +105,7 @@ Measured offline during development (no API key): **hit rate@3 35/35 (100%)**, *
 | PDF parsing | `pypdf` |
 | LLM | Google Gemini (`gemini-2.5-flash`) over plain HTTPS with `requests` |
 | Storage | JSON file (`backend/data/store.json`) — no external DB in v1 |
-| Tests | pytest (30 tests) |
+| Tests | pytest (39 tests) |
 | Deployment | Vercel (frontend) + Render free tier (backend) |
 
 ## 🚀 Local Setup
@@ -166,7 +171,7 @@ python -m pytest tests -q
 
 ## ⚠️ Honest Limitations
 
-- **TF-IDF is keyword-based.** It matches shared words, not meaning. A question using completely different words than the document ("car" vs "automobile") may retrieve poorly. Embedding-based semantic search is the planned upgrade — TF-IDF was chosen first precisely so the mechanics are understood before using a model.
+- **Hybrid search needs the Gemini API.** TF-IDF alone matches shared words, not meaning ("car" vs "automobile" retrieves poorly). Phase 6 mixes in Gemini embeddings, but without a key — or when the embedding API errors — retrieval falls back to TF-IDF-only (the debug output says so). Embedding vectors are stored in the same JSON file, which makes it larger; a real vector store/database is still roadmap work. Live hybrid eval numbers and threshold tuning are pending a run with a key.
 - **Ephemeral storage.** Documents live in a JSON file on the server disk. On Render's free tier the disk is wiped on restart/redeploy, so uploaded documents do not survive. A persistent database is on the roadmap.
 - **Scanned PDFs are not supported** — there is no OCR; the PDF must contain extractable text.
 - **No authentication yet** — anyone with the link can upload and ask. Fine for a demo, not for private documents.
@@ -174,7 +179,8 @@ python -m pytest tests -q
 
 ## 🗺️ Roadmap
 
-- [ ] Embedding-based semantic search (sentence-transformers) + hybrid TF-IDF/embedding ranking, compared with the same eval suite
+- [x] Hybrid TF-IDF + Gemini embedding ranking with honest TF-IDF fallback (Phase 6) — live eval comparison numbers pending a key run
+- [ ] Tune `HYBRID_ALPHA` and the hybrid refusal threshold from live eval numbers
 - [ ] Persistent storage (PostgreSQL / MongoDB) so documents survive restarts
 - [ ] User accounts and private document libraries
 - [ ] OCR for scanned PDFs, plus DOCX/TXT support

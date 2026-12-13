@@ -8,12 +8,17 @@ const SourceCard = forwardRef(function SourceCard(
   { source, index, highlighted },
   ref
 ) {
-  // Overview answers read the document from the start, so no keyword
-  // match was measured. Show that honestly instead of "Match 0.00".
-  const isOverview = source.retrieval === "overview" || !source.score;
-  const percent = isOverview
-    ? 0
-    : Math.min(100, Math.round(source.score * 100));
+  const hasScore = typeof source.score === "number";
+  const percent = hasScore
+    ? Math.min(100, Math.round(source.score * 100))
+    : 0;
+  // Phase 6: say honestly how this chunk was ranked.
+  const modeLabel =
+    source.retrieval_mode === "hybrid"
+      ? "Hybrid match"
+      : source.retrieval === "overview"
+        ? "Overview source"
+        : "Match";
   const snippet =
     source.chunk_text.length > 320
       ? `${source.chunk_text.slice(0, 320)}…`
@@ -31,25 +36,20 @@ const SourceCard = forwardRef(function SourceCard(
         <span className="source-page">Page {source.page}</span>
       </div>
       <p className="source-text">{snippet}</p>
-      {isOverview ? (
-        <div className="score-row">
-          <span className="score-label">Overview source</span>
-          <span className="score-value">Read from the start</span>
+      <div className="score-row">
+        <span className="score-label">{modeLabel}</span>
+        <div
+          className="score-bar"
+          role="img"
+          aria-label={`Match score ${percent} percent`}
+        >
+          {/* --w is read by the CSS grow animation */}
+          <div className="score-fill" style={{ "--w": `${percent}%` }} />
         </div>
-      ) : (
-        <div className="score-row">
-          <span className="score-label">Match</span>
-          <div
-            className="score-bar"
-            role="img"
-            aria-label={`Match score ${percent} percent`}
-          >
-            {/* --w is read by the CSS grow animation */}
-            <div className="score-fill" style={{ "--w": `${percent}%` }} />
-          </div>
-          <span className="score-value">{source.score.toFixed(2)}</span>
-        </div>
-      )}
+        <span className="score-value">
+          {hasScore ? source.score.toFixed(2) : "Read from the start"}
+        </span>
+      </div>
     </article>
   );
 });

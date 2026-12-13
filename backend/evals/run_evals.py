@@ -46,8 +46,10 @@ from evals.scoring import (
     reciprocal_rank,
     retrieval_hit,
 )
+import embeddings
 from llm import LlmError, LlmNotConfigured, generate_answer
 from rag import (
+    HYBRID_REFUSAL_THRESHOLD,
     RETRIEVAL_REFUSAL_THRESHOLD,
     TfidfIndex,
     chunk_pages,
@@ -59,7 +61,122 @@ TOP_K = 3
 NOT_FOUND_ANSWER = "This information is not in the document."
 
 
-def run_evals(generate_answers: bool = True) -> dict:
+
+def _retrieval_metrics(ranked_texts_per_q, top_scores, threshold):
+    """Hit rate@3, MRR, threshold-only correct refusal for one ranker."""
+    hits = rr_sum = answerable = 0
+    refusals = unanswerable = 0
+    for item, texts, top in zip(
+        EVAL_QUESTIONS, ranked_texts_per_q, top_scores
+    ):
+        if item.get("answerable", True):
+            answerable += 1
+            hits += 1 if retrieval_hit(texts, item["expected_keywords"]) else 0
+            rr_sum += reciprocal_rank(texts, item["expected_keywords"])
+        else:
+            unanswerable += 1
+            refusals += 1 if is_low_confidence(top, threshold) else 0
+    return {
+        "hit_rate_at_3_percent": round(100.0 * hits / answerable, 1)
+        if answerable else None,
+        "hits": hits,
+        "mrr": round(rr_sum / answerable, 4) if answerable else None,
+        "correct_refusal_threshold_only_percent": round(
+            100.0 * refusals / unanswerable, 1
+        ) if unanswerable else None,
+        "correct_refusals": refusals,
+        "refusal_threshold": threshold,
+    }
+
+
+def _compare_retrieval(chunks, index, allow_api: bool = True) -> dict:
+    """TF-IDF-only vs hybrid retrieval on the same 45 questions.
+
+    Retrieval only (no answer generation). Hybrid needs the Gemini
+    embedding API: without a key, or on API error, hybrid metrics are
+    None with an honest status — never copied from TF-IDF numbers.
+    """
+    questions = [item["question"] for item in EVAL_QUESTIONS]
+    tfidf_all = [index.all_scores(q) for q in questions]
+
+    def ranked(scores_per_q):
+        texts, tops = [], []
+        for scores in scores_per_q:
+            order = sorted(
+                range(len(chunks)), key=lambda i: scores[i], reverse=True
+            )
+            texts.append([chunks[i]["text"] for i in order[:TOP_K]])
+            tops.append(scores[order[0]] if order else None)
+        return texts, tops
+
+    tfidf_texts, tfidf_tops = ranked(tfidf_all)
+    comparison = {
+        "alpha": embeddings.get_alpha(),
+        "tfidf_only": _retrieval_metrics(
+            tfidf_texts, tfidf_tops, RETRIEVAL_REFUSAL_THRESHOLD
+        ),
+        "hybrid": {"status": "not_run"},
+        "note": (
+            "Hybrid numbers are measured only when the Gemini "
+            "embedding API actually runs (GEMINI_API_KEY set). "
+            "Correct refusal here is threshold-only; the live app "
+            "also has the LLM grounded refusal for near misses."
+        ),
+    }
+
+    if not allow_api:
+        # Offline mode (generate_answers=False): no network at all.
+        comparison["hybrid"] = {
+            "status": "not_run_offline",
+            "hit_rate_at_3_percent": None,
+            "mrr": None,
+            "correct_refusal_threshold_only_percent": None,
+        }
+        return comparison
+    chunk_vectors, status = embeddings.embed_texts(
+        [c["text"] for c in chunks]
+    )
+    if chunk_vectors is None:
+        comparison["hybrid"] = {
+            "status": status,
+            "hit_rate_at_3_percent": None,
+            "mrr": None,
+            "correct_refusal_threshold_only_percent": None,
+        }
+        return comparison
+    question_vectors, status = embeddings.embed_texts(
+        questions, task_type="RETRIEVAL_QUERY"
+    )
+    if question_vectors is None:
+        comparison["hybrid"] = {
+            "status": status,
+            "hit_rate_at_3_percent": None,
+            "mrr": None,
+            "correct_refusal_threshold_only_percent": None,
+        }
+        return comparison
+
+    alpha = comparison["alpha"]
+    hybrid_all = []
+    for q_vec, tfidf_scores in zip(question_vectors, tfidf_all):
+        emb_scores = [
+            embeddings.cosine(q_vec, c_vec) for c_vec in chunk_vectors
+        ]
+        hybrid_all.append(
+            embeddings.combine_scores(tfidf_scores, emb_scores, alpha)
+        )
+    hybrid_texts, hybrid_tops = ranked(hybrid_all)
+    comparison["hybrid"] = {
+        "status": "ok",
+        **_retrieval_metrics(
+            hybrid_texts, hybrid_tops, HYBRID_REFUSAL_THRESHOLD
+        ),
+    }
+    return comparison
+
+
+def run_evals(generate_answers: bool = True,
+              compare_retrieval: bool = True) -> dict:
     chunks = chunk_pages(SAMPLE_PAGES)
     index = TfidfIndex()
     index.fit([c["text"] for c in chunks])
@@ -154,6 +271,10 @@ def run_evals(generate_answers: bool = True) -> dict:
         )
 
     summary = aggregate(results)
+    comparison = (
+        _compare_retrieval(chunks, index, allow_api=generate_answers)
+        if compare_retrieval else None
+    )
     report = {
         "ran_at": datetime.now(timezone.utc).isoformat(),
         "sample_document": SAMPLE_DOCUMENT_TITLE,
@@ -161,6 +282,7 @@ def run_evals(generate_answers: bool = True) -> dict:
         "top_k": TOP_K,
         "refusal_threshold": RETRIEVAL_REFUSAL_THRESHOLD,
         "summary": summary,
+        "retrieval_comparison": comparison,
         "results": results,
     }
 
@@ -182,7 +304,15 @@ def load_results() -> dict | None:
 
 
 if __name__ == "__main__":
-    report = run_evals()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Run DocuLens evals")
+    parser.add_argument(
+        "--no-compare", action="store_true",
+        help="skip the TF-IDF-only vs hybrid retrieval comparison",
+    )
+    args = parser.parse_args()
+    report = run_evals(compare_retrieval=not args.no_compare)
     summary = report["summary"]
     print(f"Sample document: {report['sample_document']} ({report['sample_chunks']} chunks)")
     print(
@@ -213,6 +343,26 @@ if __name__ == "__main__":
             f"({summary['answers_run']} answers run, "
             f"{summary['answers_errored']} errored)"
         )
+    comparison = report.get("retrieval_comparison")
+    if comparison:
+        tfidf = comparison["tfidf_only"]
+        hybrid = comparison["hybrid"]
+        print(
+            f"Retrieval comparison (alpha={comparison['alpha']}): "
+            f"TF-IDF hit@3 {tfidf['hit_rate_at_3_percent']}% "
+            f"MRR {tfidf['mrr']}"
+        )
+        if hybrid.get("status") == "ok":
+            print(
+                f"  Hybrid hit@3 {hybrid['hit_rate_at_3_percent']}% "
+                f"MRR {hybrid['mrr']} correct-refusal(threshold) "
+                f"{hybrid['correct_refusal_threshold_only_percent']}%"
+            )
+        else:
+            print(
+                f"  Hybrid: not measured ({hybrid.get('status')}) — "
+                "set GEMINI_API_KEY to measure live embedding numbers"
+            )
     for r in report["results"]:
         mark = "PASS" if r["passed"] else "FAIL"
         print(f"[{mark}] ({r['category']}) {r['question']}")
