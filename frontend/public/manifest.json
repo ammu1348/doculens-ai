@@ -1,0 +1,17 @@
+{
+  "background_color": "#0b1020",
+  "description": "Ask your PDF anything and get answers with cited sources. RAG built from scratch with an eval suite.",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "any",
+      "src": "/icon.svg",
+      "type": "image/svg+xml"
+    }
+  ],
+  "name": "DocuLens AI",
+  "short_name": "DocuLens",
+  "start_url": "/",
+  "theme_color": "#0b1020"
+}

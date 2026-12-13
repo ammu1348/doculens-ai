@@ -1,0 +1,172 @@
+"""DocuLens AI backend: RAG from scratch + evals, served with FastAPI.
+
+Endpoints
+---------
+GET    /health                 service status
+POST   /upload                 upload a PDF (max 10 MB), returns doc summary
+GET    /documents              list uploaded documents
+DELETE /documents/{id}         delete a document and its chunks
+POST   /ask                    {question, document_id?} -> answer + sources
+POST   /evals/run              run the eval suite on the sample document
+GET    /evals/results          last saved eval report (or null)
+"""
+
+import io
+import os
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+from pypdf import PdfReader
+
+import store
+from evals.run_evals import load_results, run_evals
+from llm import LlmError, LlmNotConfigured, generate_answer
+
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+
+app = FastAPI(title="DocuLens AI", version="1.0.0")
+
+# CORS: allow the deployed frontend plus local development.
+# Set CORS_ORIGINS on Render to a comma-separated list to restrict it,
+# e.g. CORS_ORIGINS=https://doculens-ai.vercel.app
+_cors_env = os.environ.get("CORS_ORIGINS", "").strip()
+_allowed_origins = (
+    [origin.strip() for origin in _cors_env.split(",") if origin.strip()]
+    if _cors_env
+    else ["*"]
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_allowed_origins,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class AskRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=2000)
+    document_id: str | None = None
+
+
+@app.get("/health")
+def health() -> dict:
+    return {
+        "status": "ok",
+        "service": "doculens-ai-backend",
+        "documents": len(store.list_documents()),
+        "llm_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+    }
+
+
+@app.post("/upload")
+async def upload(file: UploadFile = File(...)) -> dict:
+    if not (file.filename or "").lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Please upload a PDF file.")
+
+    contents = await file.read()
+    if len(contents) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="File is too large. Maximum size is 10 MB.")
+    if not contents:
+        raise HTTPException(status_code=400, detail="The uploaded file is empty.")
+
+    try:
+        reader = PdfReader(io.BytesIO(contents))
+        pages = [
+            (page_number, page.extract_text() or "")
+            for page_number, page in enumerate(reader.pages, start=1)
+        ]
+    except Exception:
+        raise HTTPException(
+            status_code=400,
+            detail="Could not read this PDF. It may be corrupted or password-protected.",
+        )
+
+    if not any(text.strip() for _, text in pages):
+        raise HTTPException(
+            status_code=400,
+            detail="No readable text found in this PDF. Scanned image PDFs are not supported yet.",
+        )
+
+    document = store.add_document(file.filename, pages)
+    return {"status": "success", "document": document}
+
+
+@app.get("/documents")
+def documents() -> dict:
+    return {"documents": store.list_documents()}
+
+
+@app.delete("/documents/{document_id}")
+def delete_document(document_id: str) -> dict:
+    if not store.delete_document(document_id):
+        raise HTTPException(status_code=404, detail="Document not found.")
+    return {"status": "deleted", "id": document_id}
+
+
+@app.post("/ask")
+def ask(request: AskRequest) -> dict:
+    question = request.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Please type a question.")
+
+    sources = store.search_chunks(question, document_id=request.document_id, top_k=4)
+
+    # Overview questions ("summarize", "key points", "what is this about")
+    # share almost no words with the document, so keyword search finds
+    # nothing. For those, read the document from the start instead.
+    overview_words = ("summar", "key point", "main point", "overview",
+                      "what is this document about", "about this document")
+    if any(w in question.lower() for w in overview_words) or not sources:
+        opening = store.first_chunks(document_id=request.document_id, limit=6)
+        if opening and (not sources or any(w in question.lower() for w in overview_words)):
+            sources = opening
+
+    if not sources:
+        return {
+            "answer": "This information is not in the document.",
+            "sources": [],
+            "debug": {
+                "retrieval": "no matching chunks found; upload a PDF first, "
+                "or try different words from the document"
+            },
+        }
+
+    try:
+        answer = generate_answer(question, sources)
+    except LlmNotConfigured as exc:
+        # Retrieval still worked: return sources so the user can see them,
+        # with a clear 503 explaining that AI answers are not configured.
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "message": str(exc),
+                "sources": sources,
+                "debug": {"retrieval": "ok", "llm": "not_configured"},
+            },
+        )
+    except LlmError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "message": str(exc),
+                "sources": sources,
+                "debug": {"retrieval": "ok", "llm": "error"},
+            },
+        )
+
+    return {
+        "answer": answer,
+        "sources": sources,
+        "debug": {"retrieval": "ok", "chunks_retrieved": len(sources)},
+    }
+
+
+@app.post("/evals/run")
+def evals_run() -> dict:
+    return run_evals()
+
+
+@app.get("/evals/results")
+def evals_results() -> dict:
+    return {"report": load_results()}
