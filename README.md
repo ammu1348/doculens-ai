@@ -179,7 +179,7 @@ Create `backend/.env` from `backend/.env.example` (names only, never commit valu
 ```
 GEMINI_API_KEY=
 HYBRID_ALPHA=0.5
-EMBEDDING_MODEL=text-embedding-004
+EMBEDDING_MODEL=gemini-embedding-2
 CACHE_THRESHOLD=0.92
 ```
 

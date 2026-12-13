@@ -22,9 +22,9 @@ import requests
 
 import llm  # noqa: F401  (importing llm loads backend/.env for local dev)
 
-DEFAULT_EMBEDDING_MODEL = "text-embedding-004"
+DEFAULT_EMBEDDING_MODEL = "gemini-embedding-2"
 # Tried in order when the configured model returns HTTP 404.
-FALLBACK_EMBEDDING_MODELS = ["gemini-embedding-001", "embedding-001"]
+FALLBACK_EMBEDDING_MODELS = ["gemini-embedding-001"]
 BATCH_SIZE = 50  # batchEmbedContents accepts up to 100 requests
 
 _discovered_model: str | None = None
