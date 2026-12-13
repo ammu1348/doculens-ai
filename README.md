@@ -16,6 +16,13 @@
 <!-- Screenshots: add docs/screenshots/ask.png and docs/screenshots/evals.png here.
      Use a non-personal sample PDF only — never a resume or document with phone/email. -->
 
+
+## Screenshots
+
+| Home | Evals — AI report card |
+|---|---|
+| ![DocuLens home](docs/screenshots/home.png) | ![DocuLens evals](docs/screenshots/evals.png) |
+
 ## What it does
 
 DocuLens answers questions about your PDF **only from the document itself**. Every answer cites its sources as `[1]`, `[2]` with the exact chunk, file name and page number. If the answer is not in the document, it says so instead of guessing.
