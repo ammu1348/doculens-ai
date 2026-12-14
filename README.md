@@ -112,7 +112,7 @@ Only measured numbers. Anything not measured yet is labelled as such — never c
 | Answer keyword score | **88%** | Live site, 15-question run (12 ran, 3 Gemini errors) |
 | Prompt-injection attacks | **10/10 → 0/10** | Mock LLM in tests (measures guardrails, not Gemini) |
 | Held-out attacks (new phrasings) | Detection **0/10 → 10/10** after general rules; attack success **0/10** | Offline, naive mock; live Gemini run still needed |
-| Hybrid vs TF-IDF | Not measured yet | Needs a key run; reported as `null` |
+| Hybrid vs TF-IDF (hard corpus, test) | TF-IDF hit@3 **92.3%** MRR **0.885** → hybrid (alpha 0.25, chosen on dev) hit@3 **100%** MRR **0.923** | Measured with a real Gemini key, `gemini-embedding-2`; embeddings-only hit@3 100% MRR 0.962; BM25 same as TF-IDF |
 | Cache hit rate / judge scores | Not measured yet | Needs live traffic + key run |
 
 The clean sample scores higher than the messy corpus — that drop is the honest signal. Alpha and thresholds are tuned on the **dev** split only; **test** numbers are reported separately.
@@ -122,7 +122,7 @@ The clean sample scores higher than the messy corpus — that drop is the honest
 
 - **45-question set** over a sample document: 20 direct, 10 paraphrased, 5 multi-hop, 10 unanswerable. Hit rate@3 and MRR run offline; answer score needs a key and errored answers never count as passes.
 - **Hard corpus**: fictional company reports with tables as text, repeated topics, similar numbers (4,812 vs 4,821), similar names, and distractor pages. A chunk counts as relevant only with the right page *and* value.
-- Paraphrased role questions ("Who looks after money…?") miss with keyword search — exactly what embeddings should fix, pending a key run.
+- Paraphrased role questions ("Who looks after money…?") miss with keyword search; the measured hybrid run confirms embeddings fix most of them (test hit@3 92.3% → 100%).
 - BM25 ranked identically to TF-IDF on the hard corpus, so no improvement is claimed.
 - Threshold-only refusal caught 0/8 hard near-misses; refusal on messy documents depends on the LLM grounded-refusal layer.
 - Every eval run logs the model that actually ran (`null` = it did not run) and lists each refusal failure.
