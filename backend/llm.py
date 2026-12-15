@@ -32,13 +32,12 @@ def _load_local_env() -> None:
 
 _load_local_env()
 
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen")
 # If the configured model is not available for this API key (HTTP 404),
 # or Gemini is temporarily busy / rate-limited (429, 5xx), try these
 # free-tier models in order before giving up. A 503 is a busy server,
 # not a bad API key, so it must not stop at the first model.
-FALLBACK_MODELS = ["gemini-2.5-flash-lite", "gemini-flash-latest",
-                   "gemini-2.0-flash-lite", "gemini-2.0-flash"]
+FALLBACK_MODELS = ["gemini-4-hydrogen", "gemini-3.8-flash"]
 
 
 def _model_url(model: str) -> str:
@@ -173,7 +172,8 @@ def generate_text(prompt: str) -> str:
 
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1024},
+        "generationConfig": {"maxOutputTokens": 4096,
+                             "thinkingConfig": {"thinkingLevel": "LOW"}},
     }
     def _ask(model: str):
         try:
