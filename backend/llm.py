@@ -5,7 +5,9 @@ The API key comes from the GEMINI_API_KEY environment variable and is
 never stored in code.
 """
 
+import logging
 import os
+import time
 from pathlib import Path
 
 import requests
@@ -32,12 +34,13 @@ def _load_local_env() -> None:
 
 _load_local_env()
 
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
 # If the configured model is not available for this API key (HTTP 404),
 # or Gemini is temporarily busy / rate-limited (429, 5xx), try these
 # free-tier models in order before giving up. A 503 is a busy server,
 # not a bad API key, so it must not stop at the first model.
-FALLBACK_MODELS = ["gemini-4-hydrogen", "gemini-3.8-flash"]
+FALLBACK_MODELS = ["gemini-3.5-flash", "gemini-3.5-flash-lite"]
+logger = logging.getLogger(__name__)
 
 
 def _model_url(model: str) -> str:
@@ -157,11 +160,13 @@ def build_prompt(question: str, sources: list[dict]) -> str:
 
 
 def generate_text(prompt: str) -> str:
-    """One raw Gemini completion with model fallback/discovery.
+    """One raw Gemini completion with retry, fallback and logging.
 
-    Shared by grounded answers (generate_answer) and the Phase 9
-    LLM-as-a-judge, so both get the same 404/429/5xx handling.
-    Raises LlmNotConfigured without a key, LlmError on API failure.
+    Tries the primary model, then each fallback. Timeout / 429 / 5xx
+    retry up to 3 times with exponential backoff (2s, 4s). A 404
+    (unknown model name) is never retried - it moves straight to the
+    next model. Only the retrieved chunks reach this function, never
+    the whole PDF, so the prompt stays small.
     """
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
@@ -169,69 +174,54 @@ def generate_text(prompt: str) -> str:
             "GEMINI_API_KEY is not set on the server, so AI answers are "
             "turned off. Retrieval still works: see the sources below."
         )
-
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"maxOutputTokens": 4096,
                              "thinkingConfig": {"thinkingLevel": "LOW"}},
     }
-    def _ask(model: str):
-        try:
-            return requests.post(
-                _model_url(model),
-                json=payload,
-                headers={"x-goog-api-key": api_key,
-                         "Content-Type": "application/json"},
-                timeout=60,
-            )
-        except requests.RequestException as exc:
-            raise LlmError(f"Could not reach the Gemini API: {exc}") from exc
-
-    models = [GEMINI_MODEL] + [m for m in FALLBACK_MODELS if m != GEMINI_MODEL]
-    if _discovered_model and _discovered_model not in models:
-        models.insert(0, _discovered_model)
-    response = None
+    models = list(dict.fromkeys([GEMINI_MODEL] + FALLBACK_MODELS))
+    last_error = "unknown error"
     for model in models:
-        response = _ask(model)
-        if response.status_code not in (404, 429, 500, 502, 503, 504):
-            break  # success, or a real error (bad key) worth reporting
-        # 404 = model unavailable, 429 = rate limit, 5xx = busy server:
-        # another model may still answer, so keep trying.
-
-    if response is not None and response.status_code == 404:
-        # Every configured model 404'd for this key. Ask Gemini which
-        # models the key can actually use and retry once with the best.
-        discovered = discover_model(api_key)
-        if discovered and discovered not in models:
-            response = _ask(discovered)
+        for attempt in range(3):
+            started = time.time()
+            try:
+                response = requests.post(
+                    _model_url(model), json=payload,
+                    headers={"x-goog-api-key": api_key,
+                             "Content-Type": "application/json"},
+                    timeout=(10, 120),
+                )
+            except requests.RequestException:
+                logger.warning("Gemini %s attempt %d timed out after %.1fs",
+                               model, attempt + 1, time.time() - started)
+                last_error = f"{model} did not reply in time"
+                if attempt < 2:
+                    time.sleep(2 ** (attempt + 1))
+                continue
+            logger.info("Gemini %s attempt %d -> HTTP %d in %.1fs",
+                        model, attempt + 1, response.status_code,
+                        time.time() - started)
+            if response.status_code == 200:
+                try:
+                    data = response.json()
+                    return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                except (ValueError, KeyError, IndexError, TypeError):
+                    raise LlmError("Gemini sent an unexpected reply. Please try again.")
             if response.status_code == 404:
-                globals()["_discovered_model"] = None  # stale; rediscover
-
-    if response is None or response.status_code != 200:
-        code = response.status_code if response is not None else "?"
-        if code == 429:
-            hint = "Rate limit reached. Please wait a minute and try again."
-        elif code in (500, 502, 503, 504):
-            hint = ("Gemini is busy right now. This is temporary and "
-                    "usually not an API-key problem; please try again "
-                    "in a minute.")
-        elif code == 404:
-            hint = ("No Gemini model available to this API key could be "
-                    "found, even after asking Gemini for its model list. "
-                    "Please check the key's project and model access.")
-        elif code in (400, 401, 403):
-            hint = "Please check the API key and model access."
-        else:
-            hint = "Please try again."
-        raise LlmError(f"Gemini API returned HTTP {code}. {hint}")
-
-    try:
-        data = response.json()
-        text = data["candidates"][0]["content"]["parts"][0]["text"]
-    except (ValueError, KeyError, IndexError, TypeError) as exc:
-        raise LlmError("Gemini API returned an unexpected response.") from exc
-
-    return text.strip()
+                last_error = f"{model} is not available for this API key"
+                break  # wrong model name: no retry, next model
+            if response.status_code in (429, 500, 502, 503, 504):
+                last_error = f"{model} is busy or rate-limited"
+                if attempt < 2:
+                    time.sleep(2 ** (attempt + 1))
+                continue
+            raise LlmError(
+                f"Gemini refused the request (HTTP {response.status_code}). "
+                "Please check the API key in Render settings.")
+    raise LlmError(
+        f"Could not get an answer right now ({last_error}). "
+        "Your document search still worked - see the sources below. "
+        "Please wait a minute and ask again.")
 
 
 def generate_answer(question: str, sources: list[dict]) -> str:
